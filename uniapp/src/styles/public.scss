@@ -12,6 +12,47 @@ uni-modal {
     z-index: 999999 !important;
 }
 
+/* H5 的系统确认框默认是细字、15px 灰正文。对齐小程序弹窗：标题和按钮加粗，正文 17px。 */
+uni-modal .uni-modal {
+    max-width: 320px;
+    border-radius: 12px;
+    font-family: theme("fontFamily.sans");
+}
+
+uni-modal .uni-modal__hd {
+    padding: 32px 24px 16px;
+}
+
+uni-modal .uni-modal__title {
+    font-weight: 600;
+    font-size: 17px;
+    line-height: 1.4;
+    color: #000000;
+}
+
+uni-modal .uni-modal__bd {
+    padding: 0 24px 32px;
+    min-height: 0;
+    font-size: 17px;
+    line-height: 1.4;
+    font-weight: 400;
+    color: rgba(0, 0, 0, 0.5);
+}
+
+uni-modal .uni-modal__ft {
+    line-height: 56px;
+    font-size: 17px;
+}
+
+uni-modal .uni-modal__btn {
+    font-size: 17px;
+    font-weight: 600;
+}
+
+uni-modal .uni-modal__btn_default {
+    color: #000000;
+}
+
 button::after {
     border: none !important;
 }

@@ -438,7 +438,7 @@ trait DeviceAutoTaskTrait
                     'scheduledTime' => $publish['publish_time'],
                     'taskId' => $publish['task_id'],
                     'body' => $publish['material_subtitle'],
-                    'tag' => $publish['material_tag'] ?? ''
+                    'tag' => $publish['material_tag'] ?? '',
                 ], JSON_UNESCAPED_UNICODE)
             );
 
@@ -585,8 +585,9 @@ trait DeviceAutoTaskTrait
                     'content_location' => $contentLocation,
                     'is_store_position' => $isStorePosition,
                     'store_position' => $storePosition,
-
-                ], JSON_UNESCAPED_UNICODE)
+                ] + ((int)$task->account_type === DeviceEnum::ACCOUNT_TYPE_SPH ? [] : [
+                    'is_ai_label' => SvDevice::publishAiLabel((string)$task->device_code),
+                ]), JSON_UNESCAPED_UNICODE)
             );
             self::setLog($payload, 'publish');
             self::setRpaPublishStatus($publish);
@@ -660,6 +661,7 @@ trait DeviceAutoTaskTrait
                     'body' => $publish['content'],
                     'tag' => $publish['tag'] ?? '',
                     'comment' => $publish['comment'] ?? [],
+                    'is_ai_label' => SvDevice::publishAiLabel((string)$task->device_code),
 
                 ], JSON_UNESCAPED_UNICODE)
             );

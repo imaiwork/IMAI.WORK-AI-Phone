@@ -23,7 +23,7 @@
                     <view class="agent-title-row">
                         <text class="agent-title-text">{{ agentInfo.name }}</text>
                         <text
-                            v-if="shouldShowAgentAccessTag(agentInfo)"
+                            v-if="shouldShowAgentAccessTag(agentInfo, userInfo)"
                             class="agent-access-tag"
                             :class="getAgentAccessTagClass(agentInfo)">
                             {{ getAgentAccessTagText(agentInfo) }}

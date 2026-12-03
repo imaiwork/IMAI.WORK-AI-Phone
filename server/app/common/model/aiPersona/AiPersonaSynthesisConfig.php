@@ -370,6 +370,7 @@ class AiPersonaSynthesisConfig extends BaseModel
             }
             $source = self::normalizeMusicSource($item['music_source'] ?? self::MUSIC_SOURCE_SYSTEM);
             $pinned = trim((string)($item['system_music_id'] ?? ''));
+            $copyGroupIds = self::normalizeCopywritingGroupIds($item);
             $normalized[$type] = [
                 'video_count' => self::normalizeTypeVideoCount($item['video_count'] ?? 0),
                 'music_source' => $source,
@@ -387,6 +388,15 @@ class AiPersonaSynthesisConfig extends BaseModel
                     $item['material_group_enabled'] ?? self::MATERIAL_GROUP_OFF
                 ),
                 'material_group_ids' => self::normalizeMaterialGroupIds($item['material_group_ids'] ?? []),
+                // 指定文案分组：可多选。关闭时仍记住已选分组。
+                // 老数据只有 copywriting_group_id 时，收成单元素列表。显式传了空列表则不再回落到旧的单个 ID。
+                'copywriting_group_ids' => $copyGroupIds,
+                'copywriting_group_id' => $copyGroupIds[0] ?? 0,
+                'copywriting_group_enabled' => array_key_exists('copywriting_group_enabled', $item)
+                    ? self::normalizeMaterialGroupEnabled($item['copywriting_group_enabled'])
+                    : ($copyGroupIds !== []
+                        ? self::MATERIAL_GROUP_ON
+                        : self::MATERIAL_GROUP_OFF),
             ];
         }
         // 三类合计不得超过每日上限：整条出片链路都按「当日 ≤ 20 条」估算成本与配额，
@@ -657,6 +667,67 @@ class AiPersonaSynthesisConfig extends BaseModel
     {
         $item = self::typeConfigItem($config, $type);
         return self::normalizeMaterialGroupIds($item['material_group_ids'] ?? []);
+    }
+
+    /**
+     * 文案分组 ID 列表。请求里带了 copywriting_group_ids 时以它为准（空列表就是没选）；
+     * 只有老的单个 copywriting_group_id 时，收成一个元素。
+     *
+     * @param array<string, mixed> $item
+     * @return array<int, int>
+     */
+    public static function normalizeCopywritingGroupIds(array $item): array
+    {
+        if (array_key_exists('copywriting_group_ids', $item)) {
+            return self::normalizeMaterialGroupIds($item['copywriting_group_ids']);
+        }
+        $legacyId = max(0, (int)($item['copywriting_group_id'] ?? 0));
+        return $legacyId > 0 ? [$legacyId] : [];
+    }
+
+    /** 开关是否打开。老数据没有开关时，有分组 ID 视为打开。 */
+    public static function resolveTypeCopywritingGroupEnabled($config, int $type): bool
+    {
+        $item = self::typeConfigItem($config, $type);
+        if (!array_key_exists('copywriting_group_enabled', $item)) {
+            return self::resolveTypeCopywritingGroupIdsForDisplay($config, $type) !== [];
+        }
+        return self::normalizeMaterialGroupEnabled($item['copywriting_group_enabled']) === self::MATERIAL_GROUP_ON;
+    }
+
+    /**
+     * 保存的文案分组 ID 列表，不论开关。关闭后再打开不用重选。
+     *
+     * @return array<int, int>
+     */
+    public static function resolveTypeCopywritingGroupIdsForDisplay($config, int $type): array
+    {
+        return self::normalizeCopywritingGroupIds(self::typeConfigItem($config, $type));
+    }
+
+    /**
+     * 出片实际使用的文案分组。开关关闭时返回空数组，表示该类型全部文案。
+     *
+     * @return array<int, int>
+     */
+    public static function resolveTypeCopywritingGroupIds($config, int $type): array
+    {
+        if (!self::resolveTypeCopywritingGroupEnabled($config, $type)) {
+            return [];
+        }
+        return self::resolveTypeCopywritingGroupIdsForDisplay($config, $type);
+    }
+
+    /** 保存的第一个文案分组 ID，不论开关。兼容仍只读单个 ID 的旧调用。 */
+    public static function resolveTypeCopywritingGroupIdForDisplay($config, int $type): int
+    {
+        return self::resolveTypeCopywritingGroupIdsForDisplay($config, $type)[0] ?? 0;
+    }
+
+    /** 出片实际使用的第一个文案分组。开关关闭时返回 0。多选请用 resolveTypeCopywritingGroupIds()。 */
+    public static function resolveTypeCopywritingGroupId($config, int $type): int
+    {
+        return self::resolveTypeCopywritingGroupIds($config, $type)[0] ?? 0;
     }
 
     /** 从 type_config 中取某个类型的原始配置项（结构归一由调用方决定） */

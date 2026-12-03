@@ -99,6 +99,7 @@ enum VideoType {
     HOTSPOT = 10,
     /** 爆款玩法 */
     PLAY_VIDEO = 11,
+    CUSTOM_MIX = 13,
 }
 
 // ✅ 与 creation.vue 保持一致的分类列表
@@ -111,6 +112,7 @@ const typeList = [
     { name: "新闻体", key: VideoType.NEWS },
     { name: "一句话生成", key: VideoType.SENTENCE },
     { name: "分镜混剪", key: VideoType.MONTAGE_STORYBOARD },
+    { name: "自定义新闻体", key: VideoType.CUSTOM_MIX },
     { name: "热点追踪", key: VideoType.HOTSPOT },
     { name: "爆款玩法", key: VideoType.PLAY_VIDEO },
 ];

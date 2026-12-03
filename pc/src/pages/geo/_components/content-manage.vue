@@ -1333,6 +1333,7 @@ const openAiPublish = async (row: any) => {
         const res: any = await getPublishAccountList({
             type: AI_APP_TYPE[row.provider_code] || undefined,
             page_size: 999,
+            scene: 1,
         });
         aiAllAccounts.value = res?.lists || (Array.isArray(res) ? res : []);
     } catch (e) {

@@ -1,0 +1,13 @@
+{
+  "navigationBarTitleText": "编辑图组",
+  "disableScroll": true,
+  "usingComponents": {
+    "choose-history": "../../../../components/choose-history/choose-history",
+    "upload-category-panel": "../../../../components/upload-category-panel/upload-category-panel",
+    "choose-material": "../../../../components/choose-material/choose-material",
+    "upload-progress": "../../../../components/upload-progress/upload-progress",
+    "upload-rule-pop": "../../components/upload-rule-pop/upload-rule-pop",
+    "material-duration-bar": "../../components/material-duration-bar/material-duration-bar",
+    "material-container": "../../components/material-container/material-container"
+  }
+}

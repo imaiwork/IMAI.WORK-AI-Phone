@@ -267,7 +267,7 @@
                                 <navigator
                                     :url="`/ai_modules/device/pages/account_choose/account_choose?accounts=${JSON.stringify(
                                         formData.accounts,
-                                    )}`"
+                                    )}&scene=1`"
                                     hover-class="none"
                                     class="flex items-center justify-between px-[28rpx] h-[100rpx] border-[0] border-b border-solid border-[#F0F2F5]">
                                     <text class="text-[28rpx] font-semibold text-[#0D1117]">发布账号</text>

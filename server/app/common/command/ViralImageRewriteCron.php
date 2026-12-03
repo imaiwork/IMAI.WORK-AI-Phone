@@ -18,7 +18,7 @@ class ViralImageRewriteCron extends Command
 {
     private const RUNNING_LOCK_KEY = 'viral_image_rewrite_cron:running';
     private const RUNNING_LOCK_TTL = 1800;
-    private const BATCH_SIZE = 3;
+    private const BATCH_SIZE = 1;
     private const RECOVER_BATCH_SIZE = 5;
 
     protected function configure()
@@ -29,7 +29,7 @@ class ViralImageRewriteCron extends Command
 
     protected function execute(Input $input, Output $output)
     {
-        return self::runOnce($output);
+        return self::runOnce($output) ? 0 : 1;
     }
 
     public static function runOnce(?Output $output = null): bool

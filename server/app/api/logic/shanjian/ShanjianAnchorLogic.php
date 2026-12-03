@@ -433,7 +433,9 @@ class ShanjianAnchorLogic extends ApiLogic
                 'task_id' => $taskId
             ];
             $response = \app\common\service\ToolsService::Shanjian()->status($requestParams);
-            if (isset($response['code']) && $response['code'] == 10000) {
+            $fastAvatarFailed = $typeID === AccountLogEnum::TOKENS_DEC_HUMAN_AVATAR_SHANJIAN
+                && ($response['data']['status'] ?? null) === 'failed';
+            if (!$fastAvatarFailed && isset($response['code']) && $response['code'] == 10000) {
                 return true;
             }
             AccountLogLogic::refundTaskOnce((int)$userId, (int)$typeID, (string)$taskId);

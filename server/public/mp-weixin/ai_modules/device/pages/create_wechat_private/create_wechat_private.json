@@ -1,0 +1,16 @@
+{
+  "navigationStyle": "custom",
+  "disableScroll": true,
+  "usingComponents": {
+    "u-navbar": "../../../../uni_modules/vk-uview-ui/components/u-navbar/u-navbar",
+    "u-switch": "../../../../uni_modules/vk-uview-ui/components/u-switch/u-switch",
+    "u-radio-group": "../../../../uni_modules/vk-uview-ui/components/u-radio-group/u-radio-group",
+    "u-input": "../../../../uni_modules/vk-uview-ui/components/u-input/u-input",
+    "u-icon": "../../../../uni_modules/vk-uview-ui/components/u-icon/u-icon",
+    "confirm-dialog": "../../../../components/confirm-dialog/confirm-dialog",
+    "steps": "../../components/steps/steps",
+    "base-setting": "../../components/base-setting/base-setting",
+    "keywords-edit": "../../components/keywords-edit/keywords-edit",
+    "task-conflict-dialog": "../../components/task-conflict-dialog/task-conflict-dialog"
+  }
+}

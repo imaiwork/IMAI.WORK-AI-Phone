@@ -1,0 +1,1 @@
+import{bb as t}from"./entry.283bf456.js";const e=Symbol("team-console");function r(){const o=t(e);if(!o)throw new Error("[team] TeamConsoleContext 未注入");return o}export{e as TEAM_CONSOLE_KEY,r as useTeamContext};

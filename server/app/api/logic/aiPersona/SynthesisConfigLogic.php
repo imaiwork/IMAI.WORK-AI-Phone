@@ -4,6 +4,7 @@ namespace app\api\logic\aiPersona;
 
 use app\api\logic\ApiLogic;
 use app\common\model\aiPersona\AiPersona;
+use app\common\model\aiPersona\AiPersonaCopywritingLibrary;
 use app\common\model\aiPersona\AiPersonaDigitalAvatar;
 use app\common\model\aiPersona\AiPersonaDigitalVoice;
 use app\common\model\aiPersona\Material as MaterialModel;
@@ -616,6 +617,7 @@ class SynthesisConfigLogic extends ApiLogic
         $data['system_music_groups'] = \app\common\service\SystemMusicService::allGroups();
         $data['type_config'] = self::appendTypeConfig($data);
         $data['material_groups'] = self::materialGroupOptions($data);
+        $data['copywriting_groups'] = self::copywritingGroupOptions($data);
         return $data;
     }
 
@@ -634,6 +636,17 @@ class SynthesisConfigLogic extends ApiLogic
             ? \app\common\model\aiPersona\Material::KEEP_ORIGINAL_YES
             : \app\common\model\aiPersona\Material::KEEP_ORIGINAL_NO;
         return MaterialGroupLogic::optionsForPersona($userId, $personaId, $keepOriginal);
+    }
+
+    /** 该人设的视频驱动文案分组，供合成规则「指定文案分组」一次带出。 */
+    private static function copywritingGroupOptions(array $data): array
+    {
+        $personaId = (int)($data['persona_id'] ?? 0);
+        $userId = (int)($data['user_id'] ?? 0);
+        if ($personaId <= 0 || $userId <= 0) {
+            return [];
+        }
+        return CopywritingGroupLogic::optionsForPersona($userId, $personaId);
     }
 
     /**
@@ -666,6 +679,11 @@ class SynthesisConfigLogic extends ApiLogic
                     ? AiPersonaSynthesisConfig::MATERIAL_GROUP_ON
                     : AiPersonaSynthesisConfig::MATERIAL_GROUP_OFF,
                 'material_group_ids' => AiPersonaSynthesisConfig::resolveTypeMaterialGroupIdsForDisplay($data, $type),
+                'copywriting_group_enabled' => AiPersonaSynthesisConfig::resolveTypeCopywritingGroupEnabled($data, $type)
+                    ? AiPersonaSynthesisConfig::MATERIAL_GROUP_ON
+                    : AiPersonaSynthesisConfig::MATERIAL_GROUP_OFF,
+                'copywriting_group_ids' => AiPersonaSynthesisConfig::resolveTypeCopywritingGroupIdsForDisplay($data, $type),
+                'copywriting_group_id' => AiPersonaSynthesisConfig::resolveTypeCopywritingGroupIdForDisplay($data, $type),
             ];
         }
         return $result;
@@ -728,6 +746,7 @@ class SynthesisConfigLogic extends ApiLogic
     {
         $typeConfig = self::normalizeTypeConfigForSave($params['type_config']);
         $typeConfig = self::validateTypeMaterialGroups($typeConfig, $params, $config);
+        $typeConfig = self::validateTypeCopywritingGroups($typeConfig, $params['type_config'], $config);
 
         $sum = 0;
         foreach ($typeConfig as $item) {
@@ -839,6 +858,76 @@ class SynthesisConfigLogic extends ApiLogic
                     self::generationTypeLabel((int)$type)
                 ));
             }
+        }
+        return $typeConfig;
+    }
+
+    /**
+     * 指定文案分组（可多选）：
+     * - 请求里带了 copywriting_group_ids 就用这份列表，空列表表示没选；
+     * - 只带了旧的 copywriting_group_id 时，收成一个分组；
+     * - 两个字段都没带（旧客户端）时，沿用库里已经保存的列表，避免一次保存把另一端选好的分组清掉。
+     * 开启后至少要留下一个属于该类型的分组。
+     */
+    private static function validateTypeCopywritingGroups(array $typeConfig, $raw, $config): array
+    {
+        if (is_string($raw)) {
+            $raw = trim($raw) === '' ? [] : (json_decode($raw, true) ?: []);
+        }
+        if (!is_array($raw)) {
+            $raw = [];
+        }
+        $personaId = (int)AiPersonaSynthesisConfig::configField($config, 'persona_id', 0);
+        $userId = (int)AiPersonaSynthesisConfig::configField($config, 'user_id', 0);
+
+        foreach ($typeConfig as $type => $item) {
+            $incoming = $raw[$type] ?? $raw[(string)$type] ?? null;
+            $sentIds = is_array($incoming) && array_key_exists('copywriting_group_ids', $incoming);
+            $sentId = is_array($incoming) && array_key_exists('copywriting_group_id', $incoming);
+            $sentEnabled = is_array($incoming) && array_key_exists('copywriting_group_enabled', $incoming);
+            if (!$sentIds && !$sentId && !$sentEnabled) {
+                $groupIds = AiPersonaSynthesisConfig::resolveTypeCopywritingGroupIdsForDisplay($config, (int)$type);
+                $enabled = AiPersonaSynthesisConfig::resolveTypeCopywritingGroupEnabled($config, (int)$type);
+            } else {
+                if ($sentIds) {
+                    $groupIds = AiPersonaSynthesisConfig::normalizeMaterialGroupIds($incoming['copywriting_group_ids']);
+                } elseif ($sentId) {
+                    $legacyId = max(0, (int)$incoming['copywriting_group_id']);
+                    $groupIds = $legacyId > 0 ? [$legacyId] : [];
+                } else {
+                    $groupIds = AiPersonaSynthesisConfig::resolveTypeCopywritingGroupIdsForDisplay($config, (int)$type);
+                }
+                $enabled = $sentEnabled
+                    ? AiPersonaSynthesisConfig::normalizeMaterialGroupEnabled($incoming['copywriting_group_enabled'])
+                        === AiPersonaSynthesisConfig::MATERIAL_GROUP_ON
+                    : $groupIds !== [];
+            }
+            $driverType = AiPersonaCopywritingLibrary::driverTypeByShanjianType((int)$type);
+            $validIds = [];
+            $dropped = false;
+            foreach ($groupIds as $groupId) {
+                if (CopywritingGroupLogic::owns($userId, $personaId, (int)$groupId, $driverType)) {
+                    $validIds[] = (int)$groupId;
+                } else {
+                    $dropped = true;
+                }
+            }
+            if ($enabled && $validIds === []) {
+                if ($sentIds || $sentId || $sentEnabled) {
+                    throw new \Exception(sprintf(
+                        $dropped && $groupIds !== []
+                            ? '「%s」选择的文案分组不存在'
+                            : '「%s」已开启指定文案分组，请至少选择一个文案分组',
+                        self::generationTypeLabel((int)$type)
+                    ));
+                }
+                $enabled = false;
+            }
+            $typeConfig[$type]['copywriting_group_ids'] = $validIds;
+            $typeConfig[$type]['copywriting_group_id'] = $validIds[0] ?? 0;
+            $typeConfig[$type]['copywriting_group_enabled'] = $enabled
+                ? AiPersonaSynthesisConfig::MATERIAL_GROUP_ON
+                : AiPersonaSynthesisConfig::MATERIAL_GROUP_OFF;
         }
         return $typeConfig;
     }

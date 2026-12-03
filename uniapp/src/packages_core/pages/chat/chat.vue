@@ -266,7 +266,7 @@
                                         </view>
                                         <view class="flex items-center justify-end gap-[8rpx] min-w-0">
                                             <text
-                                                v-if="shouldShowAgentAccessTag(item)"
+                                                v-if="shouldShowAgentAccessTag(item, userInfo)"
                                                 class="agent-access-tag"
                                                 :class="getAgentAccessTagClass(item)">
                                                 {{ getAgentAccessTagText(item) }}

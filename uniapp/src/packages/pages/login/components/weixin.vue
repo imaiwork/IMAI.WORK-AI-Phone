@@ -18,7 +18,7 @@
         </u-button>
         <!-- #endif -->
         <template v-if="!authKey">
-            <view class="mt-4" v-if="showOtherWayBtn || isRegisterClosed">
+            <view class="mt-4">
                 <u-button
                     shape="circle"
                     :custom-style="{
@@ -26,8 +26,8 @@
                         border: '1rpx solid #DCDDDE',
                         backgroundColor: 'transparent',
                     }"
-                    @click="changeLoginWay()">
-                    <view class="text-[#C0C1C2]">手机号登录</view>
+                    @click="goPasswordLogin()">
+                    <view class="text-[#C0C1C2]">密码登录</view>
                 </u-button>
             </view>
             <view class="my-[60rpx] flex justify-center">
@@ -51,7 +51,14 @@ const emit = defineEmits<{
     (event: "login", data?: any): void;
 }>();
 
-const { showOtherWayBtn, isRegisterClosed } = useLoginWay();
+useLoginWay();
+
+const goPasswordLogin = () => {
+    uni.$u.route({
+        url: "/packages/pages/login/mobile?scene=1",
+        type: "redirect",
+    });
+};
 
 const agreementRef = shallowRef();
 const isAgreement = computed(() => agreementRef.value?.isActive);

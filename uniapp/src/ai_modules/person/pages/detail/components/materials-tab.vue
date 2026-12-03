@@ -661,9 +661,25 @@
 
             <!-- 空库直接提供导入；有文案后再展示管理操作 -->
             <view class="resource-heading copy-heading">
-                <view class="resource-heading-copy">
-                    <text class="resource-section-title">{{ currentCopyTitle }}</text>
-                    <text class="resource-meta">{{ state.copyLoading ? "加载中…" : `已加载 ${state.copyList.length} 条` }}</text>
+                <view class="copy-title-row">
+                    <view class="resource-heading-copy">
+                        <text class="resource-section-title">{{ currentCopyTitle }}</text>
+                        <text class="resource-meta">{{ copyHeadingMeta }}</text>
+                    </view>
+                    <view v-if="!isCopyPublish" class="lib-seg copy-scope-seg">
+                        <view
+                            class="lib-seg-item"
+                            :class="copyScope === 'all' ? 'lib-seg-item--on' : ''"
+                            @click="setCopyScope('all')">
+                            <text class="lib-seg-label">全部</text>
+                        </view>
+                        <view
+                            class="lib-seg-item"
+                            :class="copyScope === 'groups' ? 'lib-seg-item--on' : ''"
+                            @click="setCopyScope('groups')">
+                            <text class="lib-seg-label">分组</text>
+                        </view>
+                    </view>
                 </view>
                 <view
                     class="copy-heading-actions"
@@ -688,6 +704,12 @@
                         <text class="copy-toolbar-label">AI 生成</text>
                     </view>
                     <view
+                        v-if="!isCopyPublish && !state.copyBatchMode && state.copyList.length && !showingCopyGroups"
+                        class="copy-toolbar-button copy-toolbar-button--soft active:opacity-70"
+                        @click="beginCopyMove()">
+                        <text class="copy-toolbar-label">移入分组</text>
+                    </view>
+                    <view
                         v-if="state.copyList.length"
                         class="copy-toolbar-button active:opacity-70"
                         @click="handleCopyManage()">
@@ -708,15 +730,33 @@
                 </view>
             </view>
 
+            <copy-group-popup
+                v-if="showingCopyGroups"
+                embedded
+                :model-value="true"
+                :persona-id="personaId || ''"
+                :driver-type="state.copyDriveType"
+                :ungrouped-count="ungroupedCopyCount"
+                @select="openCopyFolder"
+                @move-in="beginCopyMove"
+                @changed="actions.reloadCopies()" />
+            <view
+                v-if="copyFolderId !== null"
+                class="mat-folder-back active:opacity-70"
+                @click="copyFolderId = null">
+                <u-icon name="arrow-left" color="#0761D9" size="28"></u-icon>
+                <text class="line-clamp-1">{{ copyFolderName || "未分组" }}</text>
+            </view>
+
             <!-- 加载时保留结果区占位，避免页面高度收缩导致滚动位置跳变。 -->
-            <view class="copy-results" :aria-busy="state.copyLoading">
+            <view v-if="!showingCopyGroups" class="copy-results" :aria-busy="state.copyLoading">
                 <view
-                    v-if="state.copyList.length"
+                    v-if="shownCopies.length"
                     class="resource-list"
                     :class="{ 'copy-content--loading': state.copyLoading }"
                     :aria-hidden="state.copyLoading">
                     <view
-                        v-for="item in state.copyList"
+                        v-for="item in shownCopies"
                         :key="item.id"
                         class="resource-panel border-[2rpx] border-solid"
                         :class="
@@ -725,18 +765,25 @@
                         @click="state.copyBatchMode ? actions.toggleCopySelected(item.id) : actions.editCopy(item)">
                         <view class="flex items-start gap-[16rpx]">
                             <view class="flex-1 min-w-0">
-                                <view class="flex items-center flex-wrap gap-[8rpx]">
-                                    <text class="resource-item-title break-all line-clamp-3">
-                                        {{ item.title || "未填写标题" }}
-                                    </text>
+                                <text class="resource-item-title block break-all line-clamp-3">
+                                    {{ item.title || "未填写标题" }}
+                                </text>
+                                <view
+                                    v-if="isPublicCopy(item) || isAiRewriteCopy(item) || item.has_update || item.edited"
+                                    class="flex flex-wrap gap-[8rpx] mt-[8rpx]">
                                     <text v-if="isPublicCopy(item)" class="copy-badge copy-badge--public">公共</text>
                                     <text v-else-if="isAiRewriteCopy(item)" class="copy-badge copy-badge--ai">AI仿写</text>
                                     <text v-if="item.has_update" class="copy-badge copy-badge--upd">有更新</text>
                                     <text v-else-if="item.edited" class="copy-badge copy-badge--edit">已改过</text>
+                                </view>
+                                <view
+                                    v-if="copyBindingTags(item).length"
+                                    class="flex flex-wrap gap-[8rpx] mt-[8rpx]">
                                     <text
-                                        v-if="Number(item.music_group_id) > 0 && item.music_group_name"
+                                        v-for="tag in copyBindingTags(item)"
+                                        :key="tag"
                                         class="copy-badge copy-badge--music">
-                                        音乐：{{ item.music_group_name }}
+                                        {{ tag }}
                                     </text>
                                 </view>
                                 <text
@@ -799,12 +846,18 @@
                                 </text>
                             </view>
                         </view>
-                        <view v-if="!state.copyBatchMode" class="flex items-center gap-[20rpx] mt-[8rpx]">
+                        <view v-if="!state.copyBatchMode" class="flex flex-wrap items-center gap-[20rpx] mt-[8rpx]">
                             <view class="resource-button resource-button--text active:opacity-70" @click.stop="actions.copyText(item)">
                                 <text class="resource-button-label">复制</text>
                             </view>
                             <view class="resource-button resource-button--text active:opacity-70" @click.stop="actions.editCopy(item)">
                                 <text class="resource-button-label">编辑</text>
+                            </view>
+                            <view
+                                v-if="!isCopyPublish"
+                                class="resource-button resource-button--text active:opacity-70"
+                                @click.stop="openCopyMoveSheet([item.id])">
+                                <text class="resource-button-label">移入分组</text>
                             </view>
                             <view
                                 v-if="isPublicCopy(item) && item.source_alive"
@@ -855,11 +908,11 @@
             <!-- 批量删除固定操作栏 -->
             <view v-if="state.copyBatchMode" class="h-[150rpx]"></view>
             <view v-if="state.copyBatchMode" class="mat-batch-bar">
-                <view class="flex items-center gap-[10rpx] shrink-0" @click="actions.toggleSelectAllCopy()">
+                <view class="flex items-center gap-[10rpx] shrink-0" @click="toggleSelectShownCopies()">
                     <view
                         class="w-[40rpx] h-[40rpx] rounded-full border-[4rpx] border-solid flex items-center justify-center"
-                        :class="state.isAllCopySelected ? 'bg-primary border-primary' : 'bg-white border-[#C8C9CC]'">
-                        <u-icon v-if="state.isAllCopySelected" name="checkbox-mark" color="#FFFFFF" size="24"></u-icon>
+                        :class="isAllShownCopySelected ? 'bg-primary border-primary' : 'bg-white border-[#C8C9CC]'">
+                        <u-icon v-if="isAllShownCopySelected" name="checkbox-mark" color="#FFFFFF" size="24"></u-icon>
                     </view>
                     <text class="text-xs font-semibold text-[#666666]">全选</text>
                 </view>
@@ -869,6 +922,12 @@
                         class="text-xs text-[#999999] bg-[#F4F6FA] border border-solid border-[#E2E2E2] rounded-full px-[30rpx] py-[14rpx]"
                         @click="actions.cancelCopyBatch()">
                         取消
+                    </view>
+                    <view
+                        v-if="!isCopyPublish"
+                        class="text-xs text-[#0761D9] bg-[#E8F1FF] rounded-full px-[30rpx] py-[14rpx]"
+                        @click="openCopyMoveSheet()">
+                        移动至
                     </view>
                     <view
                         class="text-xs text-white bg-[#F56C6C] rounded-full px-[30rpx] py-[14rpx]"
@@ -920,6 +979,23 @@
                 </scroll-view>
             </view>
         </u-popup>
+        <u-popup v-model="showCopyMoveSheet" mode="bottom" border-radius="24" :safe-area-inset-bottom="true">
+            <view class="mat-move-sheet">
+                <text class="mat-name-title">移动至</text>
+                <scroll-view scroll-y class="mat-move-list">
+                    <view
+                        v-for="group in copyMoveGroups"
+                        :key="group.id"
+                        class="mat-move-row active:opacity-70"
+                        @click="chooseCopyMoveTarget(group.id)">
+                        <text class="line-clamp-1">{{ group.name }}</text>
+                    </view>
+                    <view class="mat-move-row active:opacity-70" @click="chooseCopyMoveTarget(0)">
+                        <text>未分组</text>
+                    </view>
+                </scroll-view>
+            </view>
+        </u-popup>
         <u-popup v-model="showMoveSheet" mode="bottom" border-radius="24" :safe-area-inset-bottom="true">
             <view class="mat-move-sheet">
                 <text class="mat-name-title">移动至</text>
@@ -942,8 +1018,10 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
+import { getCopywritingGroupList } from "@/api/person";
 import { formatAudioTime } from "@/utils/util";
 import LibrarySettingSheet from "./popups/library-setting-sheet.vue";
+import CopyGroupPopup from "./copy-group-popup.vue";
 import MaterialRequirementsPopup from "./popups/material-requirements-popup.vue";
 import SliceProgress from "./slice-progress.vue";
 import ResourceEmptyState from "./resource-empty-state.vue";
@@ -967,6 +1045,7 @@ import {
 const props = defineProps<{
     squarePickerVisible?: boolean;
     publicCopyPickerVisible?: boolean;
+    personaId?: string | number;
     state: {
         activeMaterialTab: MaterialTabEnum;
         batchDeleteMode: boolean;
@@ -1084,9 +1163,12 @@ const props = defineProps<{
         toggleCopyBatch: () => void;
         toggleCopySelected: (id: number) => void;
         toggleSelectAllCopy: () => void;
+        setCopySelection: (ids: number[]) => void;
+        moveCopies: (groupId: number, ids?: number[]) => Promise<boolean>;
         cancelCopyBatch: () => void;
         confirmCopyBatchDelete: () => void;
         cleanCopy: () => void;
+        reloadCopies: () => void;
     };
 }>();
 
@@ -1095,6 +1177,8 @@ const showGroupNamePopup = ref(false);
 const groupNameDraft = ref("");
 const editingGroupId = ref(0);
 const showMoveSheet = ref(false);
+const showCopyMoveSheet = ref(false);
+const copyMoveGroups = ref<{ id: number; name: string }[]>([]);
 const showUploadGroupSheet = ref(false);
 const showMaterialRequirements = ref(false);
 const showCopyActionSheet = ref(false);
@@ -1106,6 +1190,7 @@ const localOverlayVisible = computed(
         showLibrarySetting.value ||
         showGroupNamePopup.value ||
         showMoveSheet.value ||
+        showCopyMoveSheet.value ||
         showUploadGroupSheet.value ||
         showMaterialRequirements.value ||
         showCopyActionSheet.value ||
@@ -1147,10 +1232,116 @@ const isCopyPublish = computed(() => isPublishCopy(props.state.copyTab));
 const topicTags = (topic: string): string[] => (topic ? topic.split(/\s+/).filter(Boolean) : []);
 const hasPairedPublish = (item: { publish_title?: string; publish_content?: string; publish_topic?: string }): boolean =>
     Boolean(item.publish_title || item.publish_content || item.publish_topic);
+const copyBindingTags = (item: {
+    music_group_id?: number | string;
+    music_group_name?: string;
+    material_group_id?: number | string;
+    material_group_name?: string;
+    copy_group_id?: number | string;
+    copy_group_name?: string;
+}): string[] => {
+    const tags: string[] = [];
+    if (Number(item.music_group_id) > 0 && item.music_group_name) tags.push(`音乐：${item.music_group_name}`);
+    if (Number(item.material_group_id) > 0 && item.material_group_name) tags.push(`素材：${item.material_group_name}`);
+    if (Number(item.copy_group_id) > 0 && item.copy_group_name) tags.push(`文案：${item.copy_group_name}`);
+    return tags;
+};
 const currentCopyTitle = computed(
     () => isCopyPublish.value
         ? "发布文案"
         : props.state.copyDriveTypes.find((item) => item.key === props.state.copyDriveType)?.label ?? "视频驱动文案",
+);
+
+const copyScope = ref<"all" | "groups">("all");
+const pendingMoveIds = ref<number[]>([]);
+const copyFolderId = ref<number | null>(null);
+const copyFolderName = ref("");
+const showingCopyGroups = computed(
+    () => !isCopyPublish.value && copyScope.value === "groups" && copyFolderId.value === null,
+);
+const shownCopies = computed(() => {
+    if (isCopyPublish.value || copyScope.value !== "groups" || copyFolderId.value === null) {
+        return props.state.copyList;
+    }
+    return props.state.copyList.filter((item) => (Number(item.copy_group_id) || 0) === copyFolderId.value);
+});
+const ungroupedCopyCount = computed(
+    () => props.state.copyList.filter((item) => !(Number(item.copy_group_id) > 0)).length,
+);
+const copyHeadingMeta = computed(() => {
+    if (props.state.copyLoading) return "加载中…";
+    if (showingCopyGroups.value) return "按当前文案类型查看分组";
+    return `已加载 ${shownCopies.value.length} 条`;
+});
+const isAllShownCopySelected = computed(
+    () => shownCopies.value.length > 0 && shownCopies.value.every((item) => props.state.isCopySelected(item.id)),
+);
+const setCopyScope = (scope: "all" | "groups"): void => {
+    copyScope.value = scope;
+    copyFolderId.value = null;
+    copyFolderName.value = "";
+    if (scope === "groups" && props.state.copyBatchMode) props.actions.cancelCopyBatch();
+};
+const toggleSelectShownCopies = (): void => {
+    props.actions.setCopySelection(
+        isAllShownCopySelected.value ? [] : shownCopies.value.map((item) => item.id),
+    );
+};
+const beginCopyMove = (): void => {
+    if (!props.state.copyList.length) {
+        uni.$u.toast("当前类型下没有文案");
+        return;
+    }
+    if (showingCopyGroups.value || !shownCopies.value.length) {
+        copyScope.value = "all";
+        copyFolderId.value = null;
+        copyFolderName.value = "";
+    }
+    if (!props.state.copyBatchMode) props.actions.toggleCopyBatch();
+};
+const openCopyMoveSheet = async (ids?: number[]): Promise<void> => {
+    const moving = (ids || []).filter((id) => id > 0);
+    if (!moving.length && !props.state.selectedCopyCount) {
+        uni.$u.toast("请选择要移动的文案");
+        return;
+    }
+    pendingMoveIds.value = moving;
+    try {
+        const res: any = await getCopywritingGroupList({
+            persona_id: props.personaId || "",
+            driver_type: props.state.copyDriveType,
+            page_no: 1,
+            page_size: 100,
+        });
+        const list = Array.isArray(res?.lists) ? res.lists : [];
+        copyMoveGroups.value = list.map((item: any) => ({
+            id: Number(item.id) || 0,
+            name: String(item.name || ""),
+        })).filter((item: { id: number }) => item.id > 0);
+    } catch (error: any) {
+        uni.$u.toast(error || "文案分组加载失败");
+        return;
+    }
+    showCopyMoveSheet.value = true;
+};
+const chooseCopyMoveTarget = async (groupId: number): Promise<void> => {
+    const ids = pendingMoveIds.value.length ? pendingMoveIds.value : undefined;
+    const ok = await props.actions.moveCopies(groupId, ids);
+    if (ok) {
+        showCopyMoveSheet.value = false;
+        pendingMoveIds.value = [];
+    }
+};
+const openCopyFolder = (id: number, name: string): void => {
+    copyFolderId.value = id;
+    copyFolderName.value = name;
+};
+watch(
+    () => props.state.copyDriveType,
+    () => {
+        copyFolderId.value = null;
+        copyFolderName.value = "";
+    },
 );
 
 /** 文案说明默认收起，避免与多层筛选抢首屏 */
@@ -1183,6 +1374,7 @@ const manageMaterialGroup = (folder: { id: number; name: string }): void => {
                 title: "删除分组",
                 content: "分组里的素材会回到未分组，文件不会删除。",
                 confirmColor: "#F56C6C",
+                cancelText: "取消",
                 confirmText: "删除",
                 success: ({ confirm }) => {
                     if (confirm) props.actions.deleteMaterialGroup(folder.id);
@@ -1262,14 +1454,21 @@ const handleMaterialActions = (): void => {
 
 // 文案库次要操作收敛到「⋯管理」
 const handleCopyManage = (): void => {
+    const items: { label: string; run: () => void }[] = [
+        { label: "批量导入", run: () => props.actions.importCopy() },
+    ];
+    if (!isCopyPublish.value && !props.state.copyBatchMode && props.state.copyList.length) {
+        items.push({ label: "批量移动至分组", run: () => beginCopyMove() });
+    }
+    items.push({
+        label: props.state.copyBatchMode ? "退出批量删除" : "批量删除",
+        run: () => props.actions.toggleCopyBatch(),
+    });
     showCopyActionSheet.value = true;
     uni.showActionSheet({
-        itemList: ["批量导入", props.state.copyBatchMode ? "退出批量删除" : "批量删除"],
+        itemList: items.map((item) => item.label),
         complete: () => { showCopyActionSheet.value = false; },
-        success: ({ tapIndex }) => {
-            if (tapIndex === 0) props.actions.importCopy();
-            else if (tapIndex === 1) props.actions.toggleCopyBatch();
-        },
+        success: ({ tapIndex }) => items[tapIndex]?.run(),
     });
 };
 
@@ -1623,15 +1822,27 @@ const handleCopyManage = (): void => {
 }
 
 .copy-heading {
-    @apply items-center gap-[16rpx] mb-[16rpx];
+    @apply flex-col items-stretch gap-[8rpx] mb-[16rpx];
 
     .resource-heading-copy {
-        @apply min-w-[220rpx];
+        @apply min-w-0 flex-1 w-auto;
+    }
+}
+
+.copy-title-row {
+    @apply flex items-center justify-between gap-[16rpx];
+}
+
+.copy-scope-seg {
+    @apply shrink-0 w-[280rpx];
+
+    .lib-seg-item {
+        @apply min-h-[64rpx] py-[8rpx];
     }
 }
 
 .copy-heading-actions {
-    @apply flex items-center gap-[4rpx] shrink-0;
+    @apply flex flex-wrap items-center gap-x-[4rpx] w-full;
 }
 
 .copy-toolbar-button {

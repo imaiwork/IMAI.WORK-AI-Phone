@@ -86,6 +86,326 @@ class ShanjianVideoTaskLogic extends ApiLogic
     }
 
     /**
+     * 一镜到底只交一条视频。素材比成片秒数长时，闪剪会在整段里挑镜头拼到 videoDuration，成片中间被切开。
+     * 素材时长比设定秒数长出 0.5 秒以上才截，避免整秒存储的四舍误差把刚好够长的片子再压一次。
+     * $actualDuration 有值时用文件真实时长，不用素材上可能偏短的 duration。
+     */
+    public static function singleShotNeedsPrefix(array $materials, int $videoDuration, ?float $actualDuration = null): bool
+    {
+        if (!self::isSingleShotVideo($materials, $videoDuration)) {
+            return false;
+        }
+        $duration = ($actualDuration !== null && $actualDuration > 0)
+            ? $actualDuration
+            : (float)($materials[0]['duration'] ?? 0);
+        return $duration > ($videoDuration + 0.5);
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $materials
+     */
+    private static function isSingleShotVideo(array $materials, int $videoDuration): bool
+    {
+        if ($videoDuration <= 0 || count($materials) !== 1 || !is_array($materials[0])) {
+            return false;
+        }
+        $material = $materials[0];
+        $type = (string)($material['type'] ?? '');
+        $materialType = (int)($material['material_type'] ?? 0);
+        $isVideo = $type === 'video' || $materialType === 1 || ($type === '' && $materialType === 0 && (float)($material['duration'] ?? 0) > 0);
+        return $isVideo && $type !== 'image' && !($materialType > 0 && $materialType !== 1);
+    }
+
+    /**
+     * 把一镜到底的那条视频换成「从第 0 秒连续播到设定秒数」的片段，再交给闪剪。
+     * 库里的 duration 偏短时用 ffprobe 的真实时长决定要不要截，避免整段原片被闪剪从中间挑镜头。
+     * 真实时长比设定秒数短时，成片秒数改成素材实际时长，不再让闪剪把短片拉长。
+     *
+     * @param array<int, array<string, mixed>> $materials
+     * @return array<int, array<string, mixed>>
+     */
+    private static function applySingleShotContinuousPrefix(ShanjianVideoTask $task, array $materials, int $videoDuration): array
+    {
+        if (!self::isSingleShotVideo($materials, $videoDuration)) {
+            return $materials;
+        }
+
+        $sourceUrl = trim((string)($materials[0]['fileUrl'] ?? ''));
+        if ($sourceUrl === '') {
+            return $materials;
+        }
+
+        $storedDuration = (float)($materials[0]['duration'] ?? 0);
+        $temporary = false;
+        try {
+            $sourcePath = self::materialLocalPath($sourceUrl, $temporary);
+        } catch (\Throwable $e) {
+            if (!self::singleShotNeedsPrefix($materials, $videoDuration)) {
+                Log::channel('shanjiannotice')->write(
+                    '一镜到底未能核对真实时长，按素材记录时长下发 task_id=' . $task->task_id
+                    . ' error=' . $e->getMessage()
+                );
+                return $materials;
+            }
+            throw $e;
+        }
+        try {
+            $actualDuration = self::probeMediaDuration($sourcePath);
+            if ($actualDuration <= 0) {
+                $actualDuration = $storedDuration;
+            }
+            if ($actualDuration > 0 && ($actualDuration + 0.5) < $videoDuration) {
+                $clamped = max(1, (int)round($actualDuration));
+                $materials[0]['duration'] = $clamped;
+                $extra = is_array($task->extra) ? $task->extra : [];
+                $extra['videoDuration'] = $clamped;
+                $task->extra = $extra;
+                $task->material = $materials;
+                $task->save();
+                Log::channel('shanjiannotice')->write(
+                    '一镜到底按素材实际时长出片 task_id=' . $task->task_id
+                    . ' from=' . $actualDuration
+                    . ' to=' . $clamped
+                );
+                return $materials;
+            }
+            if (!self::singleShotNeedsPrefix($materials, $videoDuration, $actualDuration)) {
+                return $materials;
+            }
+
+            $prefixUrl = self::publishLocalVideoPrefix($sourcePath, $videoDuration);
+            $materials[0]['fileUrl'] = $prefixUrl;
+            $materials[0]['duration'] = $videoDuration;
+
+            $extra = is_array($task->extra) ? $task->extra : [];
+            $extra['single_shot_prefix'] = 1;
+            $task->extra = $extra;
+            $task->material = $materials;
+            $task->save();
+
+            Log::channel('shanjiannotice')->write(
+                '一镜到底按开头连续截取 task_id=' . $task->task_id
+                . ' from=' . $actualDuration
+                . ' to=' . $videoDuration
+            );
+
+            return $materials;
+        } finally {
+            if ($temporary && is_file($sourcePath)) {
+                @unlink($sourcePath);
+            }
+        }
+    }
+
+    /**
+     * 从原视频第 0 秒连续截出 $seconds 秒，不缩放、不改分辨率，上传后返回可访问地址。
+     */
+    private static function publishLocalVideoPrefix(string $sourcePath, int $seconds): string
+    {
+        $outputPath = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR)
+            . DIRECTORY_SEPARATOR . 'shot_prefix_' . md5($sourcePath . microtime(true)) . '.mp4';
+        try {
+            $bin = self::ffmpegBinary();
+            $command = sprintf(
+                '%s -hide_banner -loglevel error -y -i %s -ss 0 -t %d -c:v libx264 -preset veryfast -crf 18 -c:a aac -b:a 128k -pix_fmt yuv420p -movflags +faststart %s',
+                escapeshellcmd($bin),
+                escapeshellarg($sourcePath),
+                $seconds,
+                escapeshellarg($outputPath)
+            );
+            exec($command . ' 2>&1', $output, $code);
+            if ($code !== 0 || !is_file($outputPath) || filesize($outputPath) <= 0) {
+                throw new \RuntimeException('截取开头片段失败');
+            }
+            return self::storePrefixVideo($outputPath);
+        } finally {
+            if (is_file($outputPath)) {
+                @unlink($outputPath);
+            }
+        }
+    }
+
+    private static function probeMediaDuration(string $path): float
+    {
+        if (!is_file($path)) {
+            return 0.0;
+        }
+        foreach (['ffprobe6', 'ffprobe'] as $bin) {
+            $version = shell_exec(escapeshellcmd($bin) . ' -version 2>&1');
+            if (!is_string($version) || stripos($version, 'ffprobe') === false) {
+                continue;
+            }
+            $command = sprintf(
+                '%s -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 %s',
+                escapeshellcmd($bin),
+                escapeshellarg($path)
+            );
+            $raw = shell_exec($command . ' 2>&1');
+            if (is_string($raw) && is_numeric(trim($raw))) {
+                return (float)trim($raw);
+            }
+        }
+        return 0.0;
+    }
+
+    /**
+     * 一镜到底按钮：任务 extra 已标记，或人设新闻体当前开着且这条任务只有 1 条视频。
+     *
+     * @param array<string, mixed> $extra
+     * @param array<int, array<string, mixed>> $materials
+     */
+    private static function taskRequestsSingleShot(ShanjianVideoTask $task, array $extra, array $materials): bool
+    {
+        if ((int)$task->shanjian_type !== 4) {
+            return false;
+        }
+        if ((int)($extra['single_shot'] ?? 0) === 1) {
+            return true;
+        }
+        if ((int)$task->persona_id <= 0 || !self::isSingleShotVideo($materials, 1)) {
+            return false;
+        }
+        $config = \app\common\model\aiPersona\AiPersonaSynthesisConfig::where('persona_id', (int)$task->persona_id)->find();
+        return $config
+            && \app\common\model\aiPersona\AiPersonaSynthesisConfig::resolveTypeSingleShot(
+                $config,
+                \app\common\model\aiPersona\AiPersonaSynthesisConfig::GENERATION_TYPE_NEWS
+            );
+    }
+
+    /**
+     * 一镜到底画面：原视频从第 0 秒连续播到截止秒，避免闪剪从原片后段挑切片。
+     * 音乐、标题、字幕、模板包装仍由后面的新闻体下发带上。
+     * 原片更长就截到设定秒；更短就整段从 0 秒播完，截止秒改成原片实际时长。
+     *
+     * @param array<int, array<string, mixed>> $materials
+     * @return array{url: string, seconds: int, materials: array<int, array<string, mixed>>}
+     */
+    private static function prepareSingleShotPlayback(ShanjianVideoTask $task, array $materials, int $videoDuration): array
+    {
+        if (!self::isSingleShotVideo($materials, 1)) {
+            throw new \RuntimeException('一镜到底只能使用 1 条视频');
+        }
+        $sourceUrl = trim((string)($materials[0]['fileUrl'] ?? ''));
+        if ($sourceUrl === '') {
+            throw new \RuntimeException('一镜到底素材地址为空');
+        }
+
+        $temporary = false;
+        $sourcePath = self::materialLocalPath($sourceUrl, $temporary);
+        try {
+            $actual = self::probeMediaDuration($sourcePath);
+            if ($actual <= 0) {
+                $actual = (float)($materials[0]['duration'] ?? 0);
+            }
+            if ($actual <= 0) {
+                throw new \RuntimeException('一镜到底无法确认原视频时长');
+            }
+
+            $target = $videoDuration > 0 ? $videoDuration : (int)round($actual);
+            $target = max(1, $target);
+            if ($actual + 0.05 < $target) {
+                $target = max(1, (int)round($actual));
+            }
+
+            $extra = is_array($task->extra) ? $task->extra : [];
+            $extra['single_shot'] = 1;
+            $extra['videoDuration'] = $target;
+            $materials[0]['duration'] = $target;
+
+            if ($actual > $target + 0.05) {
+                $sourceUrl = self::publishLocalVideoPrefix($sourcePath, $target);
+                $materials[0]['fileUrl'] = $sourceUrl;
+                $extra['single_shot_prefix'] = 1;
+            }
+
+            $task->extra = $extra;
+            $task->material = $materials;
+            $task->save();
+
+            Log::channel('shanjiannotice')->write(
+                '一镜到底画面按原视频连续截取，音乐和包装仍走新闻体 task_id=' . $task->task_id
+                . ' from=0 to=' . $target
+                . ' actual=' . $actual
+            );
+
+            return ['url' => $sourceUrl, 'seconds' => $target, 'materials' => $materials];
+        } finally {
+            if ($temporary && is_file($sourcePath)) {
+                @unlink($sourcePath);
+            }
+        }
+    }
+
+    private static function ffmpegBinary(): string
+    {
+        foreach (['ffmpeg6', 'ffmpeg'] as $bin) {
+            $output = shell_exec(escapeshellcmd($bin) . ' -version 2>&1');
+            if (is_string($output) && stripos($output, 'ffmpeg') !== false) {
+                return $bin;
+            }
+        }
+        throw new \RuntimeException('ffmpeg 不可用');
+    }
+
+    /**
+     * @param bool $temporary 调用方是否需要删掉返回的本地文件
+     */
+    private static function materialLocalPath(string $fileUrl, bool &$temporary): string
+    {
+        $temporary = false;
+        $path = (string)(parse_url($fileUrl, PHP_URL_PATH) ?: $fileUrl);
+        $relative = ltrim(str_replace('\\', '/', $path), '/');
+        if (str_starts_with($relative, 'uploads/')) {
+            $local = rtrim(public_path(), '/\\') . DIRECTORY_SEPARATOR
+                . str_replace('/', DIRECTORY_SEPARATOR, $relative);
+            if (is_file($local) && filesize($local) > 0) {
+                return $local;
+            }
+        }
+        if (!preg_match('#^https?://#i', $fileUrl)) {
+            throw new \RuntimeException('素材文件不在本机');
+        }
+        $temporary = true;
+        $tmp = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR)
+            . DIRECTORY_SEPARATOR . 'shot_src_' . md5($fileUrl . microtime(true)) . '.mp4';
+        if (!FileService::streamDownloadToFile($fileUrl, $tmp, 180)) {
+            throw new \RuntimeException('下载原视频失败');
+        }
+        return $tmp;
+    }
+
+    private static function storePrefixVideo(string $localPath): string
+    {
+        $relativeDir = 'uploads/video/' . date('Ymd');
+        $storageDefault = \app\common\service\ConfigService::get('storage', 'default', 'local');
+        if ($storageDefault === 'local') {
+            $dir = rtrim(public_path(), '/\\') . DIRECTORY_SEPARATOR
+                . str_replace('/', DIRECTORY_SEPARATOR, $relativeDir);
+            if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
+                throw new \RuntimeException('无法保存截取片段');
+            }
+            $name = 'prefix_' . date('His') . bin2hex(random_bytes(4)) . '.mp4';
+            $dest = $dir . DIRECTORY_SEPARATOR . $name;
+            if (!copy($localPath, $dest)) {
+                throw new \RuntimeException('无法保存截取片段');
+            }
+            return FileService::getFileUrl($relativeDir . '/' . $name);
+        }
+
+        $driver = new \app\common\service\storage\Driver([
+            'default' => $storageDefault,
+            'engine' => \app\common\service\ConfigService::get('storage') ?? [],
+        ]);
+        $driver->setUploadFileByReal($localPath);
+        if (!$driver->upload($relativeDir)) {
+            throw new \RuntimeException('截取片段上传失败');
+        }
+        $fileName = str_replace('\\', '/', (string)$driver->getFileName());
+        return FileService::getFileUrl($relativeDir . '/' . $fileName);
+    }
+
+    /**
      * 任务创建时的计费企业空间(extra.billing_team_id);缺失时回落当前空间
      */
     private static function taskBillingTeamId(ShanjianVideoTask $task): int
@@ -3138,6 +3458,51 @@ class ShanjianVideoTaskLogic extends ApiLogic
                             }
                             break;
                         case 4:
+                            // 一镜到底：先把画面收成原视频 0 秒到截止秒，再按原来的新闻体下发。
+                            // 音乐、标题、字幕、模板包装仍走 buildPackRules，不在这里另做一套。
+                            if (self::taskRequestsSingleShot($task, is_array($extra) ? $extra : [], $submitMaterials)) {
+                                try {
+                                    $prepared = self::prepareSingleShotPlayback($task, $submitMaterials, (int)$videoDuration);
+                                    $submitMaterials = $prepared['materials'];
+                                    $videoDuration = (int)$prepared['seconds'];
+                                    $extra = is_array($task->extra) ? $task->extra : $extra;
+                                } catch (\Throwable $e) {
+                                    $task->status = 2;
+                                    $task->remark = '一镜到底成片失败：' . $e->getMessage();
+                                    $task->update_time = time();
+                                    $task->save();
+                                    self::updateVideoSettingStatus($task->video_setting_id, false);
+                                    self::handleMaterialUseFailure($task);
+                                    Log::channel('shanjiannotice')->write(
+                                        '一镜到底成片失败 task_id=' . $task->task_id . ' - ' . $e->getMessage()
+                                    );
+                                    continue 2;
+                                }
+                            } else {
+                            // 未开一镜到底、但只有一条视频且比成片秒数长：仍先截开头再交给闪剪。
+                            try {
+                                $submitMaterials = self::applySingleShotContinuousPrefix(
+                                    $task,
+                                    $submitMaterials,
+                                    (int)$videoDuration
+                                );
+                                $extra = is_array($task->extra) ? $task->extra : $extra;
+                                if ((int)($extra['videoDuration'] ?? 0) > 0) {
+                                    $videoDuration = (int)$extra['videoDuration'];
+                                }
+                            } catch (\Throwable $e) {
+                                $task->status = 2;
+                                $task->remark = '一镜到底截取开头片段失败';
+                                $task->update_time = time();
+                                $task->save();
+                                self::updateVideoSettingStatus($task->video_setting_id, false);
+                                self::handleMaterialUseFailure($task);
+                                Log::channel('shanjiannotice')->write(
+                                    '一镜到底截取开头失败,标记失败 task_id=' . $task->task_id . ' - ' . $e->getMessage()
+                                );
+                                continue 2;
+                            }
+                            }
                             $duration = self::billingDurationFromTask($task);
                             $unit = self::withTaskBillingTeam($task, static function () use ($task, $duration) {
                                 return TokenLogService::checkToken($task->user_id, 'shanjian_news_mixcut', $duration);
@@ -3146,10 +3511,11 @@ class ShanjianVideoTaskLogic extends ApiLogic
                             // 更新状态为视频合成中
                             $scene = self::SHANJIAN_NEWS_MIXCUT;
                             $title = str_replace('\\n', "\n", $task->title);;
+                            $packRules = self::buildPackRules($extra, (string)$task->music_url, 4);
                             $requestdata = [
                                 'styleId' => $task->clip_id,
                                 'title' => $title,
-                                'packRules' => self::buildPackRules($extra, (string)$task->music_url, 4),
+                                'packRules' => $packRules,
                                 'processRules' => [
                                     "watermarkShow" => false,
                                 ],

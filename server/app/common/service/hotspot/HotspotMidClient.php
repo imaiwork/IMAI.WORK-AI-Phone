@@ -160,6 +160,9 @@ class HotspotMidClient
             return $data;
         }
         if ($code !== 10000 && $code !== 0 && $code !== 200) {
+            if (($data['error_code'] ?? null) === 'insufficient_user_quota') {
+                throw new HotspotUpstreamException('平台算力不足，请联系站长');
+            }
             throw self::failByCode($code, $response);
         }
 

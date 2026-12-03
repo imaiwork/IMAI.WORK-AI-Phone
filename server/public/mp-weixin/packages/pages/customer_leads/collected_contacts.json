@@ -1,0 +1,12 @@
+{
+  "navigationBarTitleText": "采集号码",
+  "navigationStyle": "custom",
+  "disableScroll": true,
+  "enablePullDownRefresh": false,
+  "usingComponents": {
+    "u-navbar": "../../../uni_modules/vk-uview-ui/components/u-navbar/u-navbar",
+    "u-icon": "../../../uni_modules/vk-uview-ui/components/u-icon/u-icon",
+    "z-paging": "../../../node-modules/z-paging/components/z-paging/z-paging",
+    "leads-empty": "./components/leads-empty"
+  }
+}

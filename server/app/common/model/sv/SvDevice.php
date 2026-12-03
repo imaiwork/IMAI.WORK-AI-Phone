@@ -55,4 +55,15 @@ class SvDevice extends BaseModel
         $column = ($alias !== '' ? $alias . '.' : '') . $field;
         return "({$column} IS NULL OR {$column} < CURDATE())";
     }
+
+    /**
+     * 发布任务下发时读取设备上的 AI 标识开关。1 勾选，其余一律不勾。
+     */
+    public static function publishAiLabel(string $deviceCode): int
+    {
+        if ($deviceCode === '') {
+            return 0;
+        }
+        return (int)self::where('device_code', $deviceCode)->value('is_ai_label') === 1 ? 1 : 0;
+    }
 }

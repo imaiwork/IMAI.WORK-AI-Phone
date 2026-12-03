@@ -104,6 +104,7 @@ return [
         'kb_cron' => 'app\common\command\KbCron',
         //分镜混剪视频合成
         'storyboard_video_task' => 'app\common\command\StoryboardVideoTaskCron',
+        'custom_mix_video_task' => 'app\common\command\CustomMixVideoTaskCron',
         //【已合并】自动合成设备视频任务 -> 统一入口 auto_video_synthesis
         // 'auto_device_video_synthesis' => 'app\common\command\AutoDeviceVideoSynthesis',
         //自动合成视频任务（统一入口，按 ai_persona_synthesis_config.copywriting_source 分流）

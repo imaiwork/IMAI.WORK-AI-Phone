@@ -903,6 +903,9 @@ class HumanLogic extends ApiLogic
                 $modelName = UserDisplaySanitizer::digitalHumanModelNameByVersion((int)$model_version) ?: '数字人';
                 throw new \Exception($modelName . '模型宽高不能为空');
             }
+            if ((int)$model_version === 7 && $anchor_id) {
+                [$width, $height] = self::resolveChanjingVideoDimensions($anchor, $width, $height);
+            }
 
            
 
@@ -1062,6 +1065,7 @@ class HumanLogic extends ApiLogic
             $modelName = UserDisplaySanitizer::digitalHumanModelNameByVersion(7) ?: '数字人';
             throw new \Exception($modelName . '形象不存在');
         }
+        [$width, $height] = self::resolveChanjingVideoDimensions($anchor, $width, $height);
         $videoUrl = (string)($anchor['url'] ?? '');
         $gender = (string)($anchor['gender'] ?? 'male');
         if (!in_array($gender, ['male', 'female'], true)) {
@@ -1156,6 +1160,15 @@ class HumanLogic extends ApiLogic
         }
 
         return HumanVideoTask::create($videoTaskData);
+    }
+
+    private static function resolveChanjingVideoDimensions(HumanAnchor $anchor, $width, $height): array
+    {
+        if ((int)$anchor->width > 0 && (int)$anchor->height > 0) {
+            return [(string)$anchor->width, (string)$anchor->height];
+        }
+
+        return [$width, $height];
     }
 
     /**

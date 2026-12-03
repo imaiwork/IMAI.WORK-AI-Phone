@@ -1,0 +1,6 @@
+{
+  "navigationBarTitleText": "选择视频风格",
+  "usingComponents": {
+    "video-preview": "../../../../components/video-preview/video-preview"
+  }
+}

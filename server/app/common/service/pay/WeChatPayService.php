@@ -13,6 +13,7 @@ use app\common\model\recharge\GiftPackageOrder;
 use app\common\model\recharge\RechargeOrder;
 use app\common\model\user\UserAuth;
 use app\common\service\wechat\WeChatConfigService;
+use app\common\service\wechat\WeChatMnpService;
 use EasyWeChat\Pay\Application;
 use EasyWeChat\Pay\Message;
 use think\facade\Log;
@@ -59,23 +60,42 @@ class WeChatPayService extends BasePayService
      */
     protected string $appId = '';
 
+    /** 当前小程序付款微信的一次性登录凭证，不用于修改账号绑定 */
+    protected string $loginCode = '';
+
 
     /**
      * 初始化微信支付配置
      * @param $terminal //用户终端
      * @param null $userId //用户id(获取授权openid)
      */
-    public function __construct($terminal, $userId = null)
+    public function __construct($terminal, $userId = null, string $loginCode = '')
     {
         $this->terminal = $terminal;
+        $this->loginCode = $loginCode;
         $this->config   = WeChatConfigService::getPayConfigByTerminal($terminal);
         $this->appId    = WeChatConfigService::getPayAppIdByTerminal($terminal);
         $this->app      = new Application($this->config);
-        if ($userId !== null) {
+        if ($userId !== null && !($terminal == UserTerminalEnum::WECHAT_MMP && $loginCode !== '')) {
             // 必须取「本次下单 appid 名下」的 openid:同一用户在 OEM 独立小程序与主站小程序
             // 是两个 openid,按 user_id+terminal 盲取会命中 OEM 那条,
             // 导致主站 appid + OEM openid 下单,微信报 PARAM_ERROR-appid和openid不匹配
-            $this->auth = UserAuth::findByAppId((int)$userId, (int)$terminal, $this->appId);
+            // 历史失效值只在支付取号时排除，保持登录和绑定使用的授权查询不变。
+            $authorizations = UserAuth::activeQuery((int)$userId, (int)$terminal)
+                ->whereIn('app_id', [$this->appId, ''])
+                ->order('id', 'desc')->select();
+            $legacyAuth = null;
+            foreach ($authorizations as $auth) {
+                if (UserAuth::isRetiredOpenid((string)$auth->openid)) {
+                    continue;
+                }
+                if ((string)$auth->app_id === $this->appId) {
+                    $this->auth = $auth;
+                    break;
+                }
+                $legacyAuth ??= $auth;
+            }
+            $this->auth ??= $legacyAuth;
         }
     }
 
@@ -136,7 +156,15 @@ class WeChatPayService extends BasePayService
     public function jsapiPay($from, $order, $appId)
     {
         $openid = (string)($this->auth['openid'] ?? '');
-        if ($openid === '') {
+        if ($this->terminal == UserTerminalEnum::WECHAT_MMP && $this->loginCode !== '') {
+            $mnpService = new WeChatMnpService();
+            if ($mnpService->getAppId() !== $appId) {
+                throw new \Exception('小程序支付配置已变更，请重试');
+            }
+            $session = $mnpService->getMnpResByCode($this->loginCode);
+            $openid = (string)($session['openid'] ?? '');
+        }
+        if ($openid === '' || UserAuth::isRetiredOpenid($openid)) {
             // 只在别处授权过(如 OEM 独立小程序)、或从未微信授权的账号:
             // 与其把不匹配的 appid/openid 丢给微信换一句看不懂的 PARAM_ERROR,不如直接引导重新授权
             throw new \Exception('当前微信账号未在本站授权，请用微信登录后再支付');

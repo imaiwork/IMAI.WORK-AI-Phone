@@ -2,6 +2,7 @@
 
 namespace app\api\logic\hotspot;
 
+use app\common\exception\ChatModelUnavailableException;
 use app\common\logic\BaseLogic;
 use app\common\model\hotspot\HotspotPool;
 use app\common\model\hotspot\HotspotTask;
@@ -152,6 +153,9 @@ class HotspotLogic extends BaseLogic
                 count($result['search_queries'] ?? [])
             ));
             return $result;
+        } catch (ChatModelUnavailableException) {
+            HotspotLog::write('联网核清模型计费配置不可用：模型=' . (string)config('hotspot.ark_search_model'));
+            return self::fail('联网搜索模型未配置或已停用，请联系站长');
         } catch (HotspotUpstreamException $e) {
             HotspotLog::write('联网核清业务失败：' . $e->getMessage());
             return self::fail($e->getMessage());

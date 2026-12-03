@@ -107,7 +107,8 @@ const wechatTaskList = [
 
 const sphTaskList = [
     { key: 'sph_clue', label: '自动获线索' },
-    { key: 'sph_private_take', label: '评论接管（视频号）' }
+    { key: 'sph_private_take', label: '评论接管（视频号）' },
+    { key: 'sph_publish', label: '发布' }
 ]
 
 const DY_SEARCH_FRIEND_ADD_KEY = 'dy_search_friend_add'

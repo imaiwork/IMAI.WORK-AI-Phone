@@ -212,7 +212,7 @@
                                 <view class="agent-title-row">
                                     <text class="agent-title-text">{{ item.name }}</text>
                                 </view>
-                                <view v-if="shouldShowAgentAccessTag(item)" class="flex justify-center mt-[8rpx]">
+                                <view v-if="shouldShowAgentAccessTag(item, userInfo)" class="flex justify-center mt-[8rpx]">
                                     <text class="agent-access-tag" :class="getAgentAccessTagClass(item)">
                                         {{ getAgentAccessTagText(item) }}
                                     </text>

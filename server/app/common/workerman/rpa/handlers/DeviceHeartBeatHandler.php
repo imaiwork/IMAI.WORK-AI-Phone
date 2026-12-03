@@ -8,7 +8,6 @@ use app\common\model\sv\SvDevice;
 
 class DeviceHeartBeatHandler extends BaseMessageHandler
 {
-    protected $HEARTBEAT_TIME = 60;
     protected $heartbeatCounter = [];
     public function handle(TcpConnection $connection, string $uid, array $payload): void
     {

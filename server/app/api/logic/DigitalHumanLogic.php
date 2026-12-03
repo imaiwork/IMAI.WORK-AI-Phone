@@ -83,6 +83,11 @@ class DigitalHumanLogic extends ApiLogic
             ];
         }
 
+        // 不同版本建表时的排序规则可能不同，合并前统一备注和以字符串保存的尺寸。
+        $anchorRemark = Db::raw('CONVERT(remark USING utf8mb4) COLLATE utf8mb4_unicode_ci AS remark');
+        $anchorWidth = Db::raw('CONVERT(width USING utf8mb4) COLLATE utf8mb4_unicode_ci AS width');
+        $anchorHeight = Db::raw('CONVERT(height USING utf8mb4) COLLATE utf8mb4_unicode_ci AS height');
+
         //公共数字人表（新数据，主表）
         $queryPublic = Db::name('digital_human_anchor') // 对应 iw_digital_human_anchor
                          ->field([
@@ -92,12 +97,12 @@ class DigitalHumanLogic extends ApiLogic
                                      'name',
                                      'image as pic',  // 数字人封面
                                      'status', // 原生状态：0生成中 1部分完成 2已完成 3生成失败 4 AI视频合成中
-                                     'remark', // 失败原因
+                                     $anchorRemark, // 失败原因
                                      'result_url', // 视频链接
                                      'create_time',
                                      'update_time',
-                                     'width',
-                                     'height',
+                                     $anchorWidth,
+                                     $anchorHeight,
                                      'clone_mode',
                                      Db::raw("'public_anchor' as source_type"), // 标记数据来源：公共表
                                      Db::raw("0 as dh_id"), // 公共表无外键，默认0
@@ -117,12 +122,12 @@ class DigitalHumanLogic extends ApiLogic
                                     'name',
                                     'pic',
                                     'status',
-                                    'remark',
+                                    $anchorRemark,
                                     'url as result_url',
                                     'create_time',
                                     'update_time',
-                                    'width',
-                                    'height',
+                                    $anchorWidth,
+                                    $anchorHeight,
                                     Db::raw("0 as clone_mode"),
                                     Db::raw("'human_anchor' as source_type"),
                                     'dh_id',
@@ -147,7 +152,7 @@ class DigitalHumanLogic extends ApiLogic
                                        'name',
                                        'pic',
                                        'status',
-                                       'remark',
+                                       $anchorRemark,
                                        'anchor_url as result_url',
                                        'create_time',
                                        'update_time',
@@ -451,6 +456,21 @@ class DigitalHumanLogic extends ApiLogic
 //                    }
                     continue;
                 }
+                $width = $item['width'] ?? 0;
+                $height = $item['height'] ?? 0;
+                // 使用形象素材的转码尺寸，授权视频的尺寸仅用于其自身。
+                if ((int)$anchorFile->status === FfmpegFile::STATUS_SUCCESS
+                    && (int)$anchorFile->width > 0 && (int)$anchorFile->height > 0) {
+                    $width = $anchorFile->width;
+                    $height = $anchorFile->height;
+                    if ((int)$width !== (int)$item['width'] || (int)$height !== (int)$item['height']) {
+                        DigitalHumanAnchor::where('id', $item['id'])->where('status', 0)->update([
+                            'width' => $width,
+                            'height' => $height,
+                        ]);
+                    }
+                }
+
                 Log::channel('digital')->write('定时任务执行：' . $item['id']);
                 $shanjianData = [
                     'user_id'        => $item['user_id'],
@@ -468,8 +488,8 @@ class DigitalHumanLogic extends ApiLogic
                     'name'          => $item['name'],
                     'url'           => FileService::getFileUrl($item['result_url']),
                     'pic'           => FileService::getFileUrl($item['image']),
-                    'width'         => $item['width'],
-                    'height'        => $item['height'],
+                    'width'         => $width,
+                    'height'        => $height,
                     'model_version' => 7
                 ];
                 $bool = HumanLogic::createAnchor($chanjingData);
@@ -727,7 +747,7 @@ class DigitalHumanLogic extends ApiLogic
             $chanjing = PublicAnchorBindService::ownChanjing((int)$item['id'], $ownerId);
 //            if ($shanjian->isEmpty() || $weiju->isEmpty() || $chanjing->isEmpty()) {
             $aiType = (int)($item['ai_type'] ?? 0);
-            // ai_type=1 只走蝉镜，没有闪剪子任务，不能因此被永久跳过退费
+            // AI 授权视频合成后才提交闪剪，此前可能没有闪剪子任务。
             if (empty($chanjing) || ($aiType !== 1 && empty($shanjian))) {
                 continue;
             }
@@ -756,8 +776,15 @@ class DigitalHumanLogic extends ApiLogic
             }
             $task_ids = json_decode($update['task_ids'], true);
 
-            // ai_type=1 失败单：仅按蝉镜失败退费（幂等，重复执行不会多退）
             if ($aiType === 1) {
+                // 补退已失败的闪剪极速形象费用。
+                if ($cloneMode === 2 && (int)($shanjian->status ?? 0) === 2) {
+                    try {
+                        self::refundTokens($ownerId, (string)$shanjian->task_id, AccountLogEnum::TOKENS_DEC_HUMAN_AVATAR_SHANJIAN);
+                    } catch (\Throwable $e) {
+                        Log::channel('digital')->error('闪剪形象失败退费异常：' . $shanjian->task_id . '，' . $e->getMessage());
+                    }
+                }
                 if ((int)$chanjing->status === 2) {
                     self::refundTokens($chanjing->user_id, (string)$chanjing->task_id, AccountLogEnum::TOKENS_DEC_HUMAN_AVATAR_CHANJING);
                     $chanjing->remark = '公共数字人合成失败';

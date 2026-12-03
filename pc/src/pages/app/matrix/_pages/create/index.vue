@@ -22,23 +22,29 @@ import CreateImage from "@/pages/app/matrix/_assets/icons/create_image.svg";
 import CreateVideo from "@/pages/app/matrix/_assets/icons/create_video.svg";
 import PublishPanel from "@/pages/app/matrix/_components/publish-panel.vue";
 import { PublishTaskTypeEnum, SidebarTypeEnum } from "@/pages/app/matrix/_enums";
+import { useAppStore } from "@/stores/app";
 
 const { query } = useRoute();
+const appStore = useAppStore();
 
-const createTabs = [
-    {
-        type: PublishTaskTypeEnum.IMAGE,
-        icon: CreateImage,
-        title: "发布图文",
-        subTitle: "发布平台：小红书/抖音/快手",
-    },
-    {
-        type: PublishTaskTypeEnum.VIDEO,
-        icon: CreateVideo,
-        title: "发布视频",
-        subTitle: "发布平台：小红书/抖音/快手",
-    },
-];
+const createTabs = computed(() => {
+    const sphOn = !!appStore.getManualTaskSwitch.sph_publish;
+    const sphTag = sphOn ? "/视频号" : "";
+    return [
+        {
+            type: PublishTaskTypeEnum.IMAGE,
+            icon: CreateImage,
+            title: "发布图文",
+            subTitle: `发布平台：小红书/抖音/快手${sphTag}`,
+        },
+        {
+            type: PublishTaskTypeEnum.VIDEO,
+            icon: CreateVideo,
+            title: "发布视频",
+            subTitle: `发布平台：小红书/抖音/快手${sphTag}`,
+        },
+    ];
+});
 const createType = ref(
     typeof query.type === "string"
         ? (Number(query.create_type) as unknown as PublishTaskTypeEnum)

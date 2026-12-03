@@ -12,6 +12,11 @@ class ConnectionRepository
     {
     }
 
+    public function replaceRedis(Redis $redis): void
+    {
+        $this->redis = $redis;
+    }
+
     /**
      * 本类写入的版本号等字符串键经由 think\cache\driver\Redis::set() 落库,
      * 驱动会把非数值字符串用 PHP serialize 包裹(如 s:6:"2.9.87";),

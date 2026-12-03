@@ -1110,7 +1110,11 @@ class ViralRewriterHandler extends BaseMessageHandler
                 ->where('status', 5)
                 ->where('copywriting_type', 3)
                 ->where('id', '>', function ($query) use ($task) {
-                    $query->name('sv_device_viral_record')->where('viral_id', $task->id)->where('status', 'in', [3, 4])->order('id', 'desc')->limit(1)->field('id');
+                    // 还没有成功记录时，从任务的第一条记录开始统计。
+                    $query->name('sv_device_viral_record')
+                        ->where('viral_id', $task->id)
+                        ->where('status', 'in', [3, 4])
+                        ->fieldRaw('COALESCE(MAX(id), 0)');
                 })
                 ->count();
             return $count;

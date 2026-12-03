@@ -1,0 +1,1 @@
+<view class="widget-select data-v-c3c1436d"><data-select wx:if="{{b}}" class="w-full select-box data-v-c3c1436d" u-i="c3c1436d-0" bind:__l="__l" bindupdateModelValue="{{a}}" u-p="{{b}}"></data-select></view>

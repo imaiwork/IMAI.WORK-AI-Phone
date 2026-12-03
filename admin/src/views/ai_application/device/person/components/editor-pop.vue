@@ -517,6 +517,47 @@
                                 <div class="rule-note-text">{{ currentCopyLibRuleNote }}</div>
                             </div>
                         </div>
+
+                        <!-- 指定文案分组：每个生成类型独立，多选。与小程序视频剪辑同一份 type_config -->
+                        <div class="mt-3">
+                            <div class="rule-seg">
+                                <div
+                                    v-for="key in visibleTypeKeys"
+                                    :key="`copy-group-tab-${key}`"
+                                    class="rule-seg-btn"
+                                    :class="{ sel: activeCopyGroupTab === key }"
+                                    @click="activeCopyGroupTab = key">
+                                    <span>{{ TYPE_CONFIG_LABELS[key] }}</span>
+                                </div>
+                            </div>
+                            <div class="rule-sec-hd rule-slider-hd mt-3" style="align-items: center">
+                                <div class="rule-sec-title">指定文案分组</div>
+                                <el-switch
+                                    :model-value="currentCopyGroupConfig.copywritingGroupEnabled"
+                                    @update:model-value="toggleCopywritingGroup" />
+                            </div>
+                            <div class="text-xs text-[#86909C] mt-1.5">
+                                开启后该生成类型只从勾选的文案分组里取 1 条文案，可以多选。这些分组里都没有可用文案时改用 AI 生成
+                            </div>
+                            <div v-if="currentCopyGroupConfig.copywritingGroupEnabled" class="mt-2">
+                                <el-select
+                                    v-model="currentCopyGroupConfig.copywritingGroupIds"
+                                    multiple
+                                    placeholder="请选择文案分组"
+                                    style="width: 100%">
+                                    <el-option
+                                        v-for="item in copywritingGroupsOf(activeCopyGroupTab)"
+                                        :key="`type-copy-group-${activeCopyGroupTab}-${item.id}`"
+                                        :label="item.name"
+                                        :value="item.id" />
+                                </el-select>
+                                <div
+                                    v-if="!copywritingGroupsOf(activeCopyGroupTab).length"
+                                    class="text-xs text-[#C0C4CC] mt-1">
+                                    还没有这个类型的文案分组，可在人设文案库里新建
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -789,6 +830,10 @@ interface TypeMusicState {
     materialGroupEnabled: boolean;
     /** 所选素材分组 ID（剪辑原片库的 ai_persona_material_group.id） */
     materialGroupIds: number[];
+    /** 指定文案分组：关闭时用该类型全部文案，已选分组仍保留 */
+    copywritingGroupEnabled: boolean;
+    /** 指定文案分组，可多选。空列表 = 还没选 */
+    copywritingGroupIds: number[];
 }
 const createDefaultTypeMusic = (): TypeMusicState => ({
     videoCount: 0,
@@ -802,6 +847,8 @@ const createDefaultTypeMusic = (): TypeMusicState => ({
     singleShot: false,
     materialGroupEnabled: false,
     materialGroupIds: [],
+    copywritingGroupEnabled: false,
+    copywritingGroupIds: [],
 });
 const createDefaultTypeConfig = (): Record<TypeConfigKey, TypeMusicState> => ({
     "1": createDefaultTypeMusic(),
@@ -1160,6 +1207,17 @@ const isCloudRun = computed(() => innerState.runMode === RunModeEnum.Cloud);
 const publishMode = ref(0);
 /** 「指定素材分组」可选分组：由配置详情按当前素材模式一并返回 */
 const materialGroups = ref<{ id: number; name: string }[]>([]);
+/** 「指定文案分组」可选分组：详情按人设带回，driver_type 1 新闻体 / 2 口播 / 3 素材混剪 */
+const copywritingGroups = ref<{ id: number; name: string; driver_type: number }[]>([]);
+const copywritingGroupsLoaded = ref(false);
+const driverTypeByConfigKey = (key: TypeConfigKey | string | number): number => {
+    const normalized = String(key);
+    if (normalized === "4") return 1;
+    if (normalized === "3") return 3;
+    return 2;
+};
+const copywritingGroupsOf = (key: TypeConfigKey): { id: number; name: string; driver_type: number }[] =>
+    copywritingGroups.value.filter((item) => item.driver_type === driverTypeByConfigKey(key));
 const showMaterialGroupConfig = computed(
     () => publishMode.value === 1 && innerState.workMode === WorkModeEnum.Ai,
 );
@@ -1252,11 +1310,14 @@ const visibleTypeKeys = computed<TypeConfigKey[]>(() => {
     );
     return keys.length ? keys : [TYPE_CONFIG_KEYS[0]];
 });
+const activeCopyGroupTab = ref<TypeConfigKey>("1");
 watch(visibleTypeKeys, (keys) => {
     if (!keys.includes(activeTypeTab.value)) activeTypeTab.value = keys[0];
+    if (!keys.includes(activeCopyGroupTab.value)) activeCopyGroupTab.value = keys[0];
 });
 
 const currentTypeConfig = computed<TypeMusicState>(() => innerState.typeConfig[activeTypeTab.value]);
+const currentCopyGroupConfig = computed<TypeMusicState>(() => innerState.typeConfig[activeCopyGroupTab.value]);
 const currentTypeMusicHint = computed(
     () => MUSIC_SOURCE_HINTS[currentTypeConfig.value.musicSource] || MUSIC_SOURCE_HINTS[MusicSourceEnum.System],
 );
@@ -1313,6 +1374,15 @@ const toggleTypeMaterialGroup = (val: boolean | string | number) => {
         return;
     }
     currentTypeConfig.value.materialGroupEnabled = next;
+};
+const toggleCopywritingGroup = (val: boolean | string | number) => {
+    const next = Boolean(val);
+    const key = activeCopyGroupTab.value;
+    if (next && copywritingGroupsOf(key).length === 0) {
+        feedback.msgWarning("当前类型还没有文案分组，不可开启");
+        return;
+    }
+    innerState.typeConfig[key].copywritingGroupEnabled = next;
 };
 const setTypeMusicGroup = (key: TypeConfigKey, groupId: number) => {
     const cfg = innerState.typeConfig[key];
@@ -1399,6 +1469,9 @@ const buildTypeConfigPayload = () => {
             // 指定素材分组：每个类型独立；关闭时保留已选 ID，便于再次开启
             material_group_enabled: cfg.materialGroupEnabled ? 1 : 0,
             material_group_ids: cfg.materialGroupIds,
+            copywriting_group_enabled: cfg.copywritingGroupEnabled ? 1 : 0,
+            copywriting_group_ids: cfg.copywritingGroupIds,
+            copywriting_group_id: cfg.copywritingGroupIds[0] || 0,
         };
     });
     return payload;
@@ -1535,6 +1608,16 @@ const validate = (): boolean => {
             return false;
         }
     }
+    if (hasCopyLib.value) {
+        const emptyCopyGroupType = visibleTypeKeys.value.find((key) => {
+            const cfg = innerState.typeConfig[key];
+            return cfg.copywritingGroupEnabled && cfg.copywritingGroupIds.length === 0;
+        });
+        if (emptyCopyGroupType) {
+            feedback.msgWarning(`「${TYPE_CONFIG_LABELS[emptyCopyGroupType]}」请至少选择一个文案分组`);
+            return false;
+        }
+    }
     const emptyType = findEmptyCustomType(activeSynthApiTypes.value, innerState.templateConfig);
     if (emptyType != null) {
         feedback.msgWarning(`「${getSynthApiFullLabel(emptyType)}」请至少选择 1 个模板`);
@@ -1614,6 +1697,16 @@ const getDetail = async () => {
                   .map((item: any) => ({ id: Number(item.id) || 0, name: String(item.name || "") }))
                   .filter((item: { id: number; name: string }) => item.id > 0)
             : [];
+        copywritingGroupsLoaded.value = Array.isArray(res.copywriting_groups);
+        copywritingGroups.value = copywritingGroupsLoaded.value
+            ? res.copywriting_groups
+                  .map((item: any) => ({
+                      id: Number(item.id) || 0,
+                      name: String(item.name || ""),
+                      driver_type: Number(item.driver_type) || 0,
+                  }))
+                  .filter((item: { id: number }) => item.id > 0)
+            : [];
         const types = Array.isArray(res.generation_types) ? res.generation_types : [];
         innerState.synthTypes = (types
             .map((n: number) => API_TO_SYNTH_TYPE[String(n)])
@@ -1692,6 +1785,24 @@ const getDetail = async () => {
                 target.materialGroupIds = Array.isArray(cfg.material_group_ids)
                     ? cfg.material_group_ids.map((id: any) => Number(id)).filter((id: number) => id > 0)
                     : [];
+                const rawCopyIds = Array.isArray(cfg.copywriting_group_ids)
+                    ? cfg.copywriting_group_ids.map((id: any) => Number(id)).filter((id: number) => id > 0)
+                    : [];
+                const legacyCopyId = Number(cfg.copywriting_group_id ?? 0) || 0;
+                target.copywritingGroupIds = rawCopyIds.length ? rawCopyIds : legacyCopyId > 0 ? [legacyCopyId] : [];
+                target.copywritingGroupEnabled =
+                    Number(cfg.copywriting_group_enabled ?? (target.copywritingGroupIds.length > 0 ? 1 : 0)) === 1;
+                if (copywritingGroupsLoaded.value && target.copywritingGroupIds.length > 0) {
+                    const allowed = new Set(
+                        copywritingGroups.value
+                            .filter((group) => group.driver_type === driverTypeByConfigKey(key))
+                            .map((group) => group.id),
+                    );
+                    target.copywritingGroupIds = target.copywritingGroupIds.filter((id) => allowed.has(id));
+                    if (target.copywritingGroupEnabled && target.copywritingGroupIds.length === 0) {
+                        target.copywritingGroupEnabled = false;
+                    }
+                }
                 return;
             }
             // 老数据 / 老接口：三类音乐与语速都继承顶层配置，条数按「先均分余数补前」分配
@@ -1706,6 +1817,9 @@ const getDetail = async () => {
         });
         innerState.typeConfig = nextTypeConfig;
         if (!visibleTypeKeys.value.includes(activeTypeTab.value)) activeTypeTab.value = visibleTypeKeys.value[0];
+        if (!visibleTypeKeys.value.includes(activeCopyGroupTab.value)) {
+            activeCopyGroupTab.value = visibleTypeKeys.value[0];
+        }
         // 回显全部类型模板（含当前未启用），以便重新勾选生成类型时恢复
         innerState.templateConfig = buildTemplateConfigForTypes(
             ALL_SYNTH_API_TYPES,
@@ -1726,6 +1840,9 @@ const open = (id: string | number, opts?: { isMaterialEmpty?: boolean }) => {
     Object.assign(innerState, DEFAULT_INNER_STATE());
     publishMode.value = 0;
     materialGroups.value = [];
+    copywritingGroups.value = [];
+    copywritingGroupsLoaded.value = false;
+    activeCopyGroupTab.value = "1";
     getDetail();
     loadMusicGroups();
     getSquareGroups()

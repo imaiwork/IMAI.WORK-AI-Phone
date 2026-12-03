@@ -5,6 +5,7 @@ namespace app\api\logic;
 use app\common\model\human\HumanVideoTask;
 use app\common\model\shanjian\ShanjianVideoTask;
 use app\common\model\sora\SoraVideoTask;
+use app\common\model\customMix\CustomMixTask;
 use app\common\model\storyboard\StoryboardVideoTask;
 use app\common\model\videoImitation\VideoImitationTask;
 use app\common\service\FileService;
@@ -33,6 +34,7 @@ class VideoLogic extends ApiLogic
         $humanWhere      = [['is_ai', '=', 0]];
         $soraWhere       = [];
         $storyboardWhere = [];
+        $customWhere = [];
         // 创作记录 type=8 仅展示视频仿写，排除小红书图文（media_type=2）
         $imitationWhere  = [
             ['media_type', '=', VideoImitationTask::MEDIA_TYPE_VIDEO],
@@ -82,6 +84,9 @@ class VideoLogic extends ApiLogic
                 ['status', '=', 3],
             ];
             $storyboardWhere = [
+                ['status', '=', 3]
+            ];
+            $customWhere = [
                 ['status', '=', 3]
             ];
             $imitationWhere[] = ['status', '=', 3];
@@ -311,6 +316,32 @@ class VideoLogic extends ApiLogic
                     ->where($playWhere)
                     ->buildSql();
 
+        $query7 = Db::name('custom_mix_task')
+                    ->field([
+                                'id',
+                                'name',
+                                'task_id',
+                                "'13' as model_version",
+                                'status',
+                                'pic',
+                                'video_result_url',
+                                "'0' as automatic_clip",
+                                "'1' as clip_status",
+                                'video_result_url as clip_result_url',
+                                'create_time',
+                                'update_time',
+                                'remark',
+                                "'13' as type",
+                                'duration',
+                                "'' as queue_status",
+                                '0 as queue_position',
+                                '0 as queue_updated_time',
+                                '2 as download_status'
+                            ])
+                    ->where($where)
+                    ->where($customWhere)
+                    ->buildSql();
+
         // 按选中 type 拼接 UNION（空 = 全部）
         $unionParts = [];
         if (empty($types) || in_array(1, $types, true)) {
@@ -330,6 +361,9 @@ class VideoLogic extends ApiLogic
         }
         if (empty($types) || in_array(11, $types, true)) {
             $unionParts[] = $query6;
+        }
+        if (empty($types) || in_array(13, $types, true)) {
+            $unionParts[] = $query7;
         }
         if (empty($unionParts)) {
             return [
@@ -393,7 +427,7 @@ class VideoLogic extends ApiLogic
             ];
         }
 
-        $total = self::getTotalCount($where, $shanjianWhere, $humanWhere, $soraWhere, $storyboardWhere, $imitationWhere, $types, $success, $shanjianRaw, $playWhere);
+        $total = self::getTotalCount($where, $shanjianWhere, $humanWhere, $soraWhere, $storyboardWhere, $imitationWhere, $types, $success, $shanjianRaw, $playWhere, $customWhere);
 
         return [
             'count'      => $total,
@@ -576,7 +610,7 @@ class VideoLogic extends ApiLogic
     /**
      * 计算选中类型的总记录数，$types 为空表示全部
      */
-    private static function getTotalCount(array $where, $shanjianWhere, $humanWhere, $soraWhere, $storyboardWhere, $imitationWhere, array $types, $success, string $shanjianRaw = '', array $playWhere = []): int
+    private static function getTotalCount(array $where, $shanjianWhere, $humanWhere, $soraWhere, $storyboardWhere, $imitationWhere, array $types, $success, string $shanjianRaw = '', array $playWhere = [], array $customWhere = []): int
     {
         $shanjianCount = function () use ($where, $shanjianWhere, $shanjianRaw): int {
             $query = Db::name('shanjian_video_task')->where($where)->where($shanjianWhere)
@@ -596,6 +630,7 @@ class VideoLogic extends ApiLogic
                 $count4 = Db::name('storyboard_video_task')->where($where)->where($storyboardWhere)->count();
                 $count5 = Db::name('video_imitation_task')->where($where)->where($imitationWhere)->count();
                 $count6 = Db::name('play_video_task')->where($where)->where($playWhere)->count();
+                $count7 = Db::name('custom_mix_task')->where($where)->where($customWhere)->count();
             } else {
                 // 与列表一致：默认仍排除 is_ai!=0 时由调用方 humanWhere 控制；此处非 success 原先未带 humanWhere，保持兼容并叠加桥接过滤
                 $count1 = self::countHumanVideoTaskWithoutType5Bridge($where, [['is_ai', '=', 0]]);
@@ -604,8 +639,9 @@ class VideoLogic extends ApiLogic
                 $count4 = Db::name('storyboard_video_task')->where($where)->count();
                 $count5 = Db::name('video_imitation_task')->where($where)->where($imitationWhere)->count();
                 $count6 = Db::name('play_video_task')->where($where)->count();
+                $count7 = Db::name('custom_mix_task')->where($where)->count();
             }
-            return $count1 + $count2 + $count3 + $count4 + $count5 + $count6;
+            return $count1 + $count2 + $count3 + $count4 + $count5 + $count6 + $count7;
         }
 
         $total = 0;
@@ -640,6 +676,11 @@ class VideoLogic extends ApiLogic
             $total += $success
                 ? Db::name('play_video_task')->where($where)->where($playWhere)->count()
                 : Db::name('play_video_task')->where($where)->count();
+        }
+        if (in_array(13, $types, true)) {
+            $total += $success
+                ? Db::name('custom_mix_task')->where($where)->where($customWhere)->count()
+                : Db::name('custom_mix_task')->where($where)->count();
         }
         return $total;
     }
@@ -737,6 +778,19 @@ class VideoLogic extends ApiLogic
                 }
                 $task->delete();
             }
+            if ($type == 13) {
+                $task = CustomMixTask::where('id', $id)
+                                     ->where('task_id', $task_id)
+                                     ->where('user_id', self::$uid)
+                                     ->find();
+                if (!$task) {
+                    throw new \Exception('视频任务不存在');
+                }
+                if ((int)$task->status === 0) {
+                    throw new \Exception('任务生成中，完成后再删除');
+                }
+                $task->delete();
+            }
             return true;
         } catch (\Exception $e) {
             self::setError($e->getMessage());
@@ -816,6 +870,17 @@ class VideoLogic extends ApiLogic
                                             ->where('sn', $task_id)
                                             ->where('user_id', self::$uid)
                                             ->find();
+                if (!$task) {
+                    throw new \Exception('视频任务不存在');
+                }
+                $task->name = $name;
+                $task->save();
+            }
+            if ($type == 13) {
+                $task = CustomMixTask::where('id', $id)
+                                     ->where('task_id', $task_id)
+                                     ->where('user_id', self::$uid)
+                                     ->find();
                 if (!$task) {
                     throw new \Exception('视频任务不存在');
                 }

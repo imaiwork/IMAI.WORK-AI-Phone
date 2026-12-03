@@ -146,6 +146,23 @@ export const deleteMaterialGroup = (data: Record<string, any>) => {
     return request.post({ url: "/aiPersona.materialGroup/delete", data });
 };
 
+// 视频驱动文案分组
+export const getCopywritingGroupList = (data: Record<string, any>) => {
+    return request.get({ url: "/aiPersona.copywritingGroup/lists", data }, { ignoreCancel: true });
+};
+
+export const addCopywritingGroup = (data: Record<string, any>) => {
+    return request.post({ url: "/aiPersona.copywritingGroup/add", data });
+};
+
+export const updateCopywritingGroup = (data: Record<string, any>) => {
+    return request.post({ url: "/aiPersona.copywritingGroup/update", data });
+};
+
+export const deleteCopywritingGroup = (data: Record<string, any>) => {
+    return request.post({ url: "/aiPersona.copywritingGroup/delete", data });
+};
+
 // 一键删除切割失败的视频素材
 export const deleteFailedSlices = (data: { persona_id: number | string }) => {
     return request.post({ url: "/aiPersona.material/deleteFailedSlices", data });
@@ -557,6 +574,15 @@ export const batchAddCopywritingLibrary = (data: {
 // 文案库更新
 export const updateCopywritingLibrary = (data: Record<string, any>) => {
     return request.post({ url: "/aiPersona.copywritingLibrary/update", data });
+};
+
+// 把选中的视频驱动文案移动到分组。copy_group_id 为 0 时回到未分组。
+export const batchMoveCopywritingGroup = (data: {
+    persona_id: string | number;
+    ids: number[];
+    copy_group_id: number;
+}) => {
+    return request.post({ url: "/aiPersona.copywritingLibrary/batchMove", data });
 };
 
 // 文案库删除（支持批量）

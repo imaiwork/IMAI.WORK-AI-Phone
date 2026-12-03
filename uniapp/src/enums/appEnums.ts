@@ -133,6 +133,7 @@ export enum TokensSceneEnum {
     COZE_COPYWRITING_SENIOR = "coze_copywriting_senior",
     PUBLISH_DOUYIN = "douyin_js",
     STORYBOARD_MIX = "storyboard_video_create",
+    CUSTOM_MIX = "custom_mix_video",
     PERSONA_REPORT_ANALYSIS = "automation_account_ip_analysis",
     AI_PERSONA_ANALYSIS = "ai_persona_analysis",
     AI_PERSONA_REPORT = "ai_persona_report",

@@ -318,11 +318,25 @@ const menuMap: Record<number, any[]> = {
 /** hidden 的条目只在代码里保留，不渲染入口；被后台关闭的任务同样隐藏 */
 const currentMenuList = computed(() => {
     const manualTaskSwitch = appStore.getManualTaskSwitch;
-    return (menuMap[activeTab.value] ?? []).filter((item) => {
-        if (item.hidden) return false;
-        if (item.switchKey && !manualTaskSwitch[item.switchKey]) return false;
-        return true;
-    });
+    const sphPublishOn = !!manualTaskSwitch.sph_publish;
+    return (menuMap[activeTab.value] ?? [])
+        .filter((item) => {
+            if (item.hidden) return false;
+            if (item.switchKey && !manualTaskSwitch[item.switchKey]) return false;
+            return true;
+        })
+        .map((item) => {
+            // 内容分发-发布图文/发布视频: sph_publish 开启时追加「视频号」平台标签
+            if (
+                sphPublishOn
+                && item.platforms
+                && (item.key === CreateTypeEnum.IMAGE_PUBLISH || item.key === CreateTypeEnum.VIDEO_PUBLISH)
+                && !item.platforms.includes("视频号")
+            ) {
+                return { ...item, platforms: [...item.platforms, "视频号"] };
+            }
+            return item;
+        });
 });
 
 const previewUrl = ref("");

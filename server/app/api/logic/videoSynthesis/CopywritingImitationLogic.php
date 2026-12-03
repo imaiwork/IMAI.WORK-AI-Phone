@@ -4,6 +4,7 @@ namespace app\api\logic\videoSynthesis;
 
 use app\api\lists\aiPersona\MaterialUseLogLists;
 use app\api\logic\aiPersona\BasePersonaLogic;
+use app\api\logic\aiPersona\MaterialGroupLogic;
 use app\api\logic\auto\AutoDeviceSettingLogic;
 use app\api\logic\service\TokenLogService;
 use app\api\logic\shanjian\ShanjianVideoSettingLogic;
@@ -1368,7 +1369,7 @@ class CopywritingImitationLogic extends BasePersonaLogic
     /**
      * 创建任务逻辑
      */
-    protected static function createImitationVideoTask($device, $persona, $config, $groupedData, $rewrittenText, $title, $taskType, $source, int $isDowngrade = 0, $materialKeywords = null, $execTime = '', string $publishTopic = '', array $pairedPublish = [], int $copywritingMusicGroupId = 0)
+    protected static function createImitationVideoTask($device, $persona, $config, $groupedData, $rewrittenText, $title, $taskType, $source, int $isDowngrade = 0, $materialKeywords = null, $execTime = '', string $publishTopic = '', array $pairedPublish = [], int $copywritingMusicGroupId = 0, array $copywritingMaterialGroupIds = [])
     {
         // 注:转码就绪/分辨率门禁已下沉到 ShanjianVideoTaskLogic::compositeVideoCron 下发闪剪前统一把关。
         // 这里只负责建 task(status=0,创作记录显示"生成中"),转码完成后由 cron 自动下发。
@@ -1391,9 +1392,26 @@ class CopywritingImitationLogic extends BasePersonaLogic
             ? SquareAssetService::publicGrouped((int)$userId, (int)($persona->id ?? 0), $squareGroupIds)
             : ['videos' => [], 'images' => []];
 
-        // 「指定素材分组」：该类型只从所选分组取素材，广场素材与 AI 抓取素材都不再参与，
-        // 否则「只用指定分组」的承诺会被其它来源悄悄稀释。分组 ID 由配置保存入口校验归属。
-        $materialGroupIds = AiPersonaSynthesisConfig::resolveTypeMaterialGroupIds($config, (int)$taskType);
+        // 「指定素材分组」与文案上的素材绑定，优先级和背景音乐一致：
+        // 该类型已经指定了素材分组，就只用类型上的分组；没指定时，才用文案勾选的、且属于当前素材模式的那些分组。
+        // 绑的是另一模式的分组时，当没绑定，不拿另一模式的素材。
+        $typeMaterialGroupIds = AiPersonaSynthesisConfig::resolveTypeMaterialGroupIds($config, (int)$taskType);
+        $keepOriginal = $useMode === ShanjianVideoSettingLogic::MATERIAL_USE_MODE_ORIGINAL
+            ? MaterialModel::KEEP_ORIGINAL_YES
+            : MaterialModel::KEEP_ORIGINAL_NO;
+        $copyMaterialGroupIds = [];
+        foreach ($copywritingMaterialGroupIds as $groupId) {
+            $groupId = (int)$groupId;
+            if ($groupId > 0 && MaterialGroupLogic::owns(
+                (int)$userId,
+                (int)($persona->id ?? 0),
+                $groupId,
+                $keepOriginal
+            )) {
+                $copyMaterialGroupIds[] = $groupId;
+            }
+        }
+        $materialGroupIds = self::preferCopyMaterialGroup($typeMaterialGroupIds, $copyMaterialGroupIds);
         if ($materialGroupIds !== []) {
             $groupedData = self::filterGroupedMaterialsByMaterialGroups($groupedData, $materialGroupIds);
             $squareGrouped = ['videos' => [], 'images' => []];
@@ -1519,6 +1537,9 @@ class CopywritingImitationLogic extends BasePersonaLogic
                     $extradata['videoDuration'] = $singleShot
                         ? $singleShotDuration
                         : self::getNewsMixcutDuration($config);
+                    if ($singleShot) {
+                        $extradata['single_shot'] = 1;
+                    }
                     break;
                 default:
                     $scene = 'oralMixCutting';
@@ -2337,6 +2358,29 @@ class CopywritingImitationLogic extends BasePersonaLogic
      *
      * @param array<int, int> $groupIds
      */
+    /**
+     * 素材分组取值与背景音乐相同：类型已指定时以类型为准，没指定才用文案绑定。
+     * 文案绑定只在属于当前素材模式时生效。
+     *
+     * @param array<int, int> $typeGroupIds
+     * @param array<int, int> $copyMaterialGroupIds 已经确认属于当前素材模式的文案绑定
+     * @return array<int, int>
+     */
+    public static function preferCopyMaterialGroup(array $typeGroupIds, array $copyMaterialGroupIds): array
+    {
+        if ($typeGroupIds !== []) {
+            return array_values($typeGroupIds);
+        }
+        $ids = [];
+        foreach ($copyMaterialGroupIds as $id) {
+            $id = (int)$id;
+            if ($id > 0) {
+                $ids[$id] = $id;
+            }
+        }
+        return array_values($ids);
+    }
+
     protected static function filterGroupedMaterialsByMaterialGroups(array $grouped, array $groupIds): array
     {
         $allowed = array_fill_keys(array_map('intval', $groupIds), true);
@@ -4732,6 +4776,8 @@ class CopywritingImitationLogic extends BasePersonaLogic
             }else{
                throw new \Exception('获取AI封面图文案失败');
             }
+            // 闪剪主标题、副标题必须是 1～50 个字符，超长会整张封面失败。
+            $result = self::fitAiCoverRules(is_array($result) ? $result : []);
      
             $templateIds = [
                 '691d283098bce90037c0c16f',
@@ -4766,6 +4812,51 @@ class CopywritingImitationLogic extends BasePersonaLogic
             Log::channel('explosionVideoSynthesis')->write($msg);
         }
         return "";
+    }
+
+    /**
+     * 闪剪 AI 封面主标题、副标题长度必须在 1～50 个字符。
+     * 英文按词截断，避免截在单词中间；中文按字符截断。
+     *
+     * @param array<string, mixed> $rules
+     * @return array<string, mixed>
+     */
+    private static function fitAiCoverRules(array $rules): array
+    {
+        foreach (['coverMainTitle', 'coverSubtitle'] as $field) {
+            if (!isset($rules[$field]) || !is_string($rules[$field])) {
+                continue;
+            }
+            $fitted = self::fitAiCoverField($rules[$field]);
+            if ($fitted !== $rules[$field]) {
+                Log::channel('explosionVideoSynthesis')->write(
+                    'AI封面文案超长已截断 ' . $field . '：' . $rules[$field] . ' => ' . $fitted
+                );
+            }
+            $rules[$field] = $fitted;
+        }
+        return $rules;
+    }
+
+    private static function fitAiCoverField(string $text, int $max = 50): string
+    {
+        $text = trim((string)preg_replace('/\s+/u', ' ', $text));
+        if ($text === '' || mb_strlen($text, 'UTF-8') <= $max) {
+            return $text;
+        }
+        if (preg_match('/\p{Han}/u', $text)) {
+            return mb_substr($text, 0, $max, 'UTF-8');
+        }
+        $cut = mb_substr($text, 0, $max, 'UTF-8');
+        $space = mb_strrpos($cut, ' ', 0, 'UTF-8');
+        if ($space !== false && $space > 0) {
+            $cut = mb_substr($cut, 0, $space, 'UTF-8');
+        }
+        $cut = rtrim($cut, " \t,.;:-");
+        if ($cut === '') {
+            $cut = mb_substr($text, 0, $max, 'UTF-8');
+        }
+        return $cut;
     }
 
     public static function refundGrabTokens($task_id,string $type,int $userId=0,string $reason='抓取失败退费'): bool

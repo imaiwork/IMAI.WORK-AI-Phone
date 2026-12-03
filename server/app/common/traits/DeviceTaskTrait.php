@@ -258,7 +258,7 @@ trait DeviceTaskTrait
                     'scheduledTime' => $publish['publish_time'],
                     'taskId' => $task->id,
                     'body' => $publish['material_subtitle'],
-                    'tag' => $publish['material_tag'] ?? ''
+                    'tag' => $publish['material_tag'] ?? '',
                 ], JSON_UNESCAPED_UNICODE)
             );
 
@@ -349,8 +349,9 @@ trait DeviceTaskTrait
                     'body' => $publish['material_subtitle'],
                     'tag' => $publish['material_tag'] ?? '',
                     'pic' => FileService::getFileUrl($publish->pic ?? ''),
-
-                ], JSON_UNESCAPED_UNICODE)
+                ] + ((int)$task->account_type === DeviceEnum::ACCOUNT_TYPE_SPH ? [] : [
+                    'is_ai_label' => SvDevice::publishAiLabel((string)$task->device_code),
+                ]), JSON_UNESCAPED_UNICODE)
             );
             self::setLog($payload, 'publish');
             $channel = "device.{$publish['device_code']}.message";
@@ -418,6 +419,7 @@ trait DeviceTaskTrait
                     'body' => $publish['content'],
                     'tag' => $publish['tag'] ?? '',
                     'comment' => $publish['comment'] ?? '',
+                    'is_ai_label' => SvDevice::publishAiLabel((string)$task->device_code),
 
                 ], JSON_UNESCAPED_UNICODE)
             );

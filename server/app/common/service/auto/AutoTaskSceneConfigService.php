@@ -82,8 +82,8 @@ class AutoTaskSceneConfigService
     public static function getSupportPlatformMap(): array
     {
         return [
-            1  => [DeviceEnum::ACCOUNT_TYPE_XHS, DeviceEnum::ACCOUNT_TYPE_DY, DeviceEnum::ACCOUNT_TYPE_KS],
-            2  => [DeviceEnum::ACCOUNT_TYPE_XHS, DeviceEnum::ACCOUNT_TYPE_DY, DeviceEnum::ACCOUNT_TYPE_KS],
+            1  => [DeviceEnum::ACCOUNT_TYPE_XHS, DeviceEnum::ACCOUNT_TYPE_DY],
+            2  => [DeviceEnum::ACCOUNT_TYPE_XHS, DeviceEnum::ACCOUNT_TYPE_DY],
             3  => [DeviceEnum::ACCOUNT_TYPE_XHS, DeviceEnum::ACCOUNT_TYPE_DY],
             4  => [DeviceEnum::ACCOUNT_TYPE_SPH],
             5  => [DeviceEnum::ACCOUNT_TYPE_DY, DeviceEnum::ACCOUNT_TYPE_XHS, DeviceEnum::ACCOUNT_TYPE_KS, DeviceEnum::ACCOUNT_TYPE_SPH],

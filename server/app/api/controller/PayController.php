@@ -47,7 +47,7 @@ class PayController extends BaseApiController
     public function prepay()
     {
         // 仅校验预支付必要字段，避免命中虚拟支付专用的 code 等规则
-        $params = (new PayValidate())->post()->goCheck('prepay');
+        $params = (new PayValidate())->post()->goCheck('prepay', ['user_id' => $this->userId]);
         //订单信息
         $order = PaymentLogic::getPayOrderInfo($params);
         if (false === $order) {
@@ -55,7 +55,7 @@ class PayController extends BaseApiController
         }
         //支付流程
         $redirectUrl = $params['redirect'] ?? '/pages/payment/payment';
-        $result = PaymentLogic::pay($params['pay_way'], $params['from'], $order, $this->userInfo['terminal'], $redirectUrl);
+        $result = PaymentLogic::pay($params['pay_way'], $params['from'], $order, $this->userInfo['terminal'], $redirectUrl, (string)($params['code'] ?? ''));
         if (false === $result) {
             return $this->fail(PaymentLogic::getError(), $params);
         }

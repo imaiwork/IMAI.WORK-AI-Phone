@@ -149,7 +149,10 @@ class RedisConnectionGuard
                 $this->log('info', 'Redis 连接仍存活，按瞬时超时处理，直接重试');
             } else {
                 $this->log('error', '试图重建 Redis 连接');
-                ($this->rebuild)();
+                if (($this->rebuild)() === false) {
+                    $this->lastRebuildFailedAt = time();
+                    return $default;
+                }
             }
         } catch (\Throwable $e) {
             $this->lastRebuildFailedAt = time();

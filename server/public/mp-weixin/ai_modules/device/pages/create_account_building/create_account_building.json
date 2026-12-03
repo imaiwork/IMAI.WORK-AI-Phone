@@ -1,0 +1,8 @@
+{
+  "navigationBarTitleText": "养号",
+  "usingComponents": {
+    "confirm-dialog": "../../../../components/confirm-dialog/confirm-dialog",
+    "base-setting": "../../components/base-setting/base-setting",
+    "task-conflict-dialog": "../../components/task-conflict-dialog/task-conflict-dialog"
+  }
+}

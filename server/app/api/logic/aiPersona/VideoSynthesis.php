@@ -606,6 +606,7 @@ class VideoSynthesis extends BasePersonaLogic
                     $selectedMaterials = ShanjianVideoSettingLogic::formatMaterialsForSetting([$singleShotPick['picked']]);
                     $singleShotDuration = (int)$singleShotPick['duration'];
                     $extradata['videoDuration'] = $singleShotDuration;
+                    $extradata['single_shot'] = 1;
                 } else {
                     $selectedMaterials = $squareEnabled
                         ? ShanjianVideoSettingLogic::formatMaterialsForSetting(

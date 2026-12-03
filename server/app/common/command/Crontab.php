@@ -117,11 +117,11 @@ class Crontab extends Command
     /**
      * 锁的兜底过期时间：进程被 kill -9 时锁不会被 finally 释放，靴子落地要靠 TTL。
      * 整张表在同一个 /crontab 请求里跑，nginx fastcgi_read_timeout / php-fpm request_terminate_timeout
-     * 都是 600s，超时整个进程被杀、finally 不执行。TTL 只需略大于 600：请求活不过 600s，不会并行；
+     * 都是 1800s，超时整个进程被杀、finally 不执行。TTL 预留 60s，避免进程仍存活时锁先过期；
      * 设大了每次被掐都会让该任务空停一整个 TTL。2026-09-15 凌晨 TTL=3600 时自动合成视频被锁成
      * 一小时只跑一次（整晚 10 次，前一晚 38 次）。站点调大上述超时时这里要同步调。
      */
-    private const LOCK_TTL = 620;
+    private const LOCK_TTL = 1860;
 
     /**
      * 拿 redis 互斥锁。返回锁句柄（redis 实例 + 完整 key）；被占返回 false；

@@ -283,6 +283,14 @@ export const createMontageStoryboard = (data: Record<string, any>) => {
     return request.post({ url: '/storyboard.StoryboardVideoSetting/add', data })
 }
 
+export const getCustomMixTemplates = () => {
+    return request.get({ url: '/custom_mix.template/lists' })
+}
+
+export const createCustomMixVideo = (data: Record<string, any>) => {
+    return request.post({ url: '/custom_mix.task/add', data })
+}
+
 // 分镜混剪发布任务创建
 export const createMontagePublishTask = (data: Record<string, any>) => {
     return request.post({ url: '/storyboard.publish/add', data })

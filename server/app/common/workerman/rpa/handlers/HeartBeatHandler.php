@@ -7,7 +7,6 @@ use Workerman\Connection\TcpConnection;
 
 class HeartBeatHandler extends BaseMessageHandler
 {
-    protected $HEARTBEAT_TIME = '3600';
     public function handle(TcpConnection $connection, string $uid, array $payload): void
     {
         try {

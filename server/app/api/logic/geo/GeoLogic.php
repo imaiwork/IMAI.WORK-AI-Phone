@@ -13,6 +13,7 @@ use app\common\model\user\User;
 use app\common\service\geo\GeoCredentialService;
 use app\common\service\geo\GeoHelper;
 use app\common\service\geo\GeoTaskService;
+use app\common\service\ManualTaskSwitchService;
 
 /**
  * GEO 业务逻辑。数据按 project 隔离,project 归属创建用户,与当前个人/企业空间无关。
@@ -870,7 +871,10 @@ class GeoLogic extends BaseLogic
                 ->whereOr('price', '<=', 0)
                 ->whereOr('platform_code', 'in', ['wechat_oa', 'cnblogs', 'baijiahao', 'yuque']);
         });
-        $q->where('provider_code', '<>', 'sph');
+        // 视频号发布开关:关闭时不在 GEO 媒体库展示,开启后正常返回(默认关闭)
+        if (!ManualTaskSwitchService::isEnabled(ManualTaskSwitchService::SPH_PUBLISH)) {
+            $q->where('provider_code', '<>', 'sph');
+        }
         if (!empty($filter['category'])) $q->where('category', $filter['category']);
         if (!empty($filter['type'])) $q->where('type', $filter['type']);
         if (!empty($filter['can_geo_rank'])) $q->where('can_geo_rank', 1);

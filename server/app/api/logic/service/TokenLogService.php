@@ -98,7 +98,7 @@ class TokenLogService
             $need_token = 30;
         }else if(in_array($scene, ['sora_video_create','seedance2_480p_image2video_create','seedance2_480p_video2video_create','seedance2_720p_image2video_create','seedance2_720p_video2video_create'])) {
             $need_token = $use_token * $num;
-        }else if(in_array($scene, ['storyboard_video_create','human_audio_minimax_hd','human_audio_minimax_turbo'])) {
+        }else if(in_array($scene, ['storyboard_video_create','custom_mix_video','human_audio_minimax_hd','human_audio_minimax_turbo'])) {
             $need_token = $use_token * $num;
         }else if(in_array($scene, ['ai_persona_analysis','ai_persona_report','human_voice_minimax_hd','human_voice_minimax_turbo', 'human_voice_shanjian_s3', 'images_explosion_rewrite', 'human_avatar_shanjian_pro', 'general_ai_analyze', 'general_ocr'])) {
             $need_token = $use_token;

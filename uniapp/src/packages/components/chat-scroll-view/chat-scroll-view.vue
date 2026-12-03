@@ -546,7 +546,7 @@
                                         {{ item.name }}
                                     </text>
                                     <text
-                                        v-if="shouldShowAgentAccessTag(item)"
+                                        v-if="shouldShowAgentAccessTag(item, userInfo)"
                                         class="agent-access-tag"
                                         :class="getAgentAccessTagClass(item)">
                                         {{ getAgentAccessTagText(item) }}

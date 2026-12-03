@@ -99,7 +99,8 @@ class CrontabHandler extends BaseMessageHandler
                         'taskId' => $publish['task_id'],
                         'body' => $publish['material_subtitle'],
                         'tag' => $publish['material_tag'] ?? '',
-                        'material_id' => $publish['id']
+                        'material_id' => $publish['id'],
+                        'is_ai_label' => \app\common\model\sv\SvDevice::publishAiLabel((string)($this->connection->deviceid ?? '')),
                     ]
                 );
                 $payload['code'] = WorkerEnum::SUCCESS_CODE;

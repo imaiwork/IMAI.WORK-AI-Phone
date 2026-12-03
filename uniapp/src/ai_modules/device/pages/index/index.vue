@@ -135,6 +135,28 @@
                                             绑定于 {{ getBindTime(item) }}
                                         </text>
 
+                                        <view
+                                            v-if="isDeviceActivated(item)"
+                                            class="mt-[18rpx] flex items-center justify-between"
+                                            @click.stop>
+                                            <view class="min-w-0 pr-[16rpx]">
+                                                <text class="block text-[24rpx] font-semibold text-[#1E293B]">
+                                                    发布时标注 AI 标识
+                                                </text>
+                                                <text class="mt-[4rpx] block text-[20rpx] leading-[28rpx] text-[#888888]">
+                                                    还没发出去的任务会按这个开关来，正在发布的不会变。视频号由平台决定。
+                                                </text>
+                                            </view>
+                                            <u-switch
+                                                :model-value="item.is_ai_label == 1 ? 1 : 0"
+                                                :active-value="1"
+                                                :inactive-value="0"
+                                                active-color="#0065FB"
+                                                :size="32"
+                                                :disabled="savingAiLabelCode === item.device_code"
+                                                @change="(value) => handleAiLabelChange(item, value)" />
+                                        </view>
+
                                         <view v-if="isDeviceActivated(item)" class="flex items-center mt-[14rpx]">
                                             <view class="flex min-w-0 flex-1 items-center">
                                                 <view class="flex items-center gap-x-[8rpx]">
@@ -329,7 +351,7 @@
 
 <script setup lang="ts">
 import { getDeviceAuthMyCodes, getDeviceAuthPlanList } from "@/api/device_auth";
-import { getDeviceDetail, getDeviceList, getDeviceQrcode, unbindDevice, updateDeviceUsed } from "@/api/device";
+import { getDeviceDetail, getDeviceList, getDeviceQrcode, unbindDevice, updateDevice, updateDeviceUsed } from "@/api/device";
 import {
     normalizePlanList,
     normalizeActivationCodeList,
@@ -375,6 +397,7 @@ interface DeviceItem {
     crawling_number?: number;
     publish_number?: number;
     is_used?: number;
+    is_ai_label?: number;
     [key: string]: any;
 }
 
@@ -427,6 +450,7 @@ const currentQrcodeDevice = ref<DeviceItem>({});
 const deviceQrcodeUrl = ref("");
 const deviceQrcodeLoading = ref(false);
 const changingUsedDeviceCode = ref("");
+const savingAiLabelCode = ref("");
 let deviceQrcodePollTimer: ReturnType<typeof setInterval> | null = null;
 let deviceQrcodePolling = false;
 
@@ -590,7 +614,10 @@ const queryList = async (page_no: number, page_size: number) => {
             page_size,
             auth_status: DEVICE_AUTH_TAB_PARAM[activeDeviceTab.value],
         });
-        const lists: DeviceItem[] = res?.lists ?? [];
+        const lists: DeviceItem[] = (res?.lists ?? []).map((item: DeviceItem) => ({
+            ...item,
+            is_ai_label: Number(item.is_ai_label) === 1 ? 1 : 0,
+        }));
         updateTabCounts(res ?? {}, lists);
         pagingRef.value?.complete(lists);
     } catch {
@@ -769,6 +796,27 @@ const submitDeviceUsed = async (item: DeviceItem, nextUsedStatus: DeviceUsedStat
     } finally {
         changingUsedDeviceCode.value = "";
         uni.hideLoading();
+    }
+};
+
+const handleAiLabelChange = async (item: DeviceItem, value: number | boolean) => {
+    if (!item.device_code || savingAiLabelCode.value) return;
+    const next = value === true || Number(value) === 1 ? 1 : 0;
+    const previous = item.is_ai_label == 1 ? 1 : 0;
+    if (next === previous) return;
+    item.is_ai_label = next;
+    savingAiLabelCode.value = item.device_code;
+    try {
+        await updateDevice({
+            device_code: item.device_code,
+            is_ai_label: next,
+        });
+    } catch (error: unknown) {
+        item.is_ai_label = previous;
+        const msg = typeof error === "string" ? error : "保存失败，请重试";
+        uni.showToast({ title: msg, icon: "none" });
+    } finally {
+        savingAiLabelCode.value = "";
     }
 };
 

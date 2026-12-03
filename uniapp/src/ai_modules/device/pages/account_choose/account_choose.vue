@@ -185,13 +185,18 @@ import { AppTypeEnum } from '@/enums/appEnums'
 import { ListenerTypeEnum } from '@/ai_modules/device/enums'
 import { useDevice } from '@/ai_modules/device/hooks/useDevice'
 import { useEventBusManager } from '@/hooks/useEventBusManager'
+import { useAppStore } from '@/stores/app'
 import wechatActiveIcon from '@/static/images/common/wechat_s.png'
 import sphActiveIcon from '@/static/images/common/sph_s.png'
+
+const store = useAppStore()
+const sphPublishEnabled = computed(() => store.getManualTaskSwitch.sph_publish)
 
 const { emit } = useEventBusManager()
 
 const platformTypes = ref<any[]>([])
 const multiple = ref(1)
+const scene = ref(0) // 1=手动发布场景,需要按 sph_publish 开关过滤
 const { platform } = useDevice()
 
 // 平台类型 1 = 微信视频号：默认展示微信（合并个微账号），传视频号文案时只取视频号账号
@@ -201,7 +206,7 @@ const excludeWechat = ref(false)
 const tabs = ref<any[]>([])
 
 const buildTabs = () => {
-    tabs.value = [
+    const baseTabs = [
         { value: 0, label: '全部' },
         {
             value: AppTypeEnum.SPH,
@@ -216,6 +221,12 @@ const buildTabs = () => {
         },
         { value: 5, label: '快手', icon: platform.value[AppTypeEnum.KUAISHOU].activeIcon }
     ]
+    // 发布场景(scene=1)下,sph_publish 关闭时隐藏视频号 tab
+    if (scene.value === 1 && !sphPublishEnabled.value) {
+        tabs.value = baseTabs.filter((item) => item.value !== AppTypeEnum.SPH)
+    } else {
+        tabs.value = baseTabs
+    }
 }
 
 const getTabs = () => {
@@ -245,6 +256,8 @@ const queryList = async (page_no: number, page_size: number) => {
             page_size,
             type: activeTab.value === 0 ? '' : activeTab.value
         }
+        // 发布场景传 scene=1,后端按 sph_publish 开关过滤 type=1
+        if (scene.value === 1) params.scene = 1
         // 视频号 tab 只取 sv_account，排除 ai_wechat 个微账号
         if (excludeWechat.value && activeTab.value === AppTypeEnum.SPH) params.exclude_wechat = 1
         const { lists } = await getPublishAccountList(params)
@@ -303,11 +316,16 @@ const handleConfirmChoose = () => {
 onLoad((options: any) => {
     if (options.typeOneLabel) typeOneLabel.value = decodeURIComponent(options.typeOneLabel)
     excludeWechat.value = Number(options.excludeWechat) === 1
+    scene.value = Number(options.scene) || 0
     buildTabs()
     if (options.platformTypes) platformTypes.value = JSON.parse(options.platformTypes)
     if (options.multiple) multiple.value = parseInt(options.multiple)
     if (options.accounts) {
-        const accounts = uniqueAccounts(JSON.parse(options.accounts))
+        let accounts = uniqueAccounts(JSON.parse(options.accounts))
+        // 发布场景开关关闭时,过滤掉已预选的视频号账号
+        if (scene.value === 1 && !sphPublishEnabled.value) {
+            accounts = accounts.filter((a: any) => a.type !== 1)
+        }
         chooseAccount.value = isMultiple.value ? accounts : accounts.slice(0, 1)
     }
 })

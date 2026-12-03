@@ -1,0 +1,21 @@
+{
+  "navigationBarTitleText": "创建任务",
+  "navigationStyle": "custom",
+  "disableScroll": true,
+  "usingComponents": {
+    "u-navbar": "../../../../uni_modules/vk-uview-ui/components/u-navbar/u-navbar",
+    "u-icon": "../../../../uni_modules/vk-uview-ui/components/u-icon/u-icon",
+    "u-input": "../../../../uni_modules/vk-uview-ui/components/u-input/u-input",
+    "upload-category-panel": "../../../../components/upload-category-panel/upload-category-panel",
+    "choose-material": "../../../../components/choose-material/choose-material",
+    "confirm-dialog": "../../../../components/confirm-dialog/confirm-dialog",
+    "upload-progress": "../../../../components/upload-progress/upload-progress",
+    "choose-history": "../../../../components/choose-history/choose-history",
+    "steps": "../../components/steps/steps",
+    "video-preview": "../../../../components/video-preview/video-preview",
+    "number-pop": "../../components/number-pop/number-pop",
+    "keywords-edit": "../../components/keywords-edit/keywords-edit",
+    "task-conflict-dialog": "../../components/task-conflict-dialog/task-conflict-dialog",
+    "copywriter-empty": "../../components/copywriter-empty/copywriter-empty"
+  }
+}

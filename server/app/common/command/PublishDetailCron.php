@@ -8,7 +8,6 @@ use app\api\logic\sora\PublishLogic as SoraPublishLogic;
 use app\api\logic\storyboard\PublishLogic as StoryboardPublishLogic;
 use app\api\logic\aiPersona\PublishLogic as aiPersonaPublishLogic;
 use app\api\logic\sv\PublishLogic;
-use app\common\command\ViralImageRewriteCron;
 use think\console\Command;
 use think\console\Input;
 use think\console\Output;
@@ -21,9 +20,8 @@ use think\facade\Log;
 class PublishDetailCron extends Command
 {
     private const RUNNING_LOCK_KEY = 'publish_detail_cron:running';
-    // 必须 <= php-fpm request_terminate_timeout(600)：锁比进程上限还长的话，
-    // 轮次被超时杀掉后锁不会随 finally 释放，要白等到 TTL 到期才允许下一轮。
-    private const RUNNING_LOCK_TTL = 600;
+    // 比 php-fpm request_terminate_timeout(1800) 多预留 60 秒，避免长请求运行时锁先过期。
+    private const RUNNING_LOCK_TTL = 1860;
 
     protected function configure()
     {
@@ -42,8 +40,7 @@ class PublishDetailCron extends Command
             }
             $lockAcquired = true;
 
-            print_r("\n ip人设待发布表任务0...'\n");
-            ViralImageRewriteCron::runOnce($output);
+            // 图片改写由独立 CLI 定时任务处理，避免占用公共调度。
             print_r("\n ip人设图文待发布表任务0.5...'\n");
             aiPersonaPublishLogic::shanjianPersonaPublishCron();
             print_r("\n 待发布表任务1...'\n");

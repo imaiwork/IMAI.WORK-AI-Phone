@@ -2,7 +2,7 @@
  * @description 获取客户端类型
  */
 export function getClient() {
-    return useRuntimeConfig().public.client;
+    return useRuntimeConfig().public.client || "4";
 }
 
 /**
@@ -23,7 +23,7 @@ export function getApiUrl() {
  * @description 获取请求前缀
  */
 export function getApiPrefix() {
-    return useRuntimeConfig().public.apiPrefix;
+    return useRuntimeConfig().public.apiPrefix || "/api";
 }
 
 /**

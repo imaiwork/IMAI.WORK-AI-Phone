@@ -24,7 +24,7 @@ class PayValidate extends BaseValidate
         'biz_type' => 'in:1,2',
         'device_id' => 'integer|gt:0',
         'device_code' => 'max:128',
-        // code 仅虚拟支付预下单必填，不可放全局 require（否则普通 prePay 会误报「登录code缺失」）
+        // 普通小程序支付可带本次付款微信的 code；虚拟支付预下单必填。
         'code' => 'max:128',
         'platform' => 'in:android,ios',
         'buy_quantity' => 'integer|gt:0',
@@ -65,7 +65,7 @@ class PayValidate extends BaseValidate
      */
     public function scenePrepay()
     {
-        return $this->only(['from', 'pay_way', 'order_id']);
+        return $this->only(['from', 'pay_way', 'order_id', 'code']);
     }
 
 

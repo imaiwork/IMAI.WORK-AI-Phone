@@ -26,7 +26,16 @@ use Workerman\Worker;
 class RpaSocketService
 {
     protected Worker $worker;
-    protected int $HEARTBEAT_TIME = 30;
+
+    /** 设备心跳判定超时（秒），默认 60 秒 */
+    protected int $deviceHeartbeatTimeout;
+
+    /** WebSocket 握手阶段超时（秒），TCP accept 后未完成握手超过此值断连 */
+    protected int $handshakeTimeout;
+
+    /** 业务绑定超时（秒），握手完成但未调 bindSocket 超过此值断连 */
+    protected int $bizBindTimeout;
+
     protected ?Redis $redis = null;
     protected bool $isWriteLog = true;
     public array $uidConnections = [];
@@ -53,6 +62,19 @@ class RpaSocketService
         ini_set('memory_limit', '1024M');
         set_time_limit(0);
 
+        $this->deviceHeartbeatTimeout = max(
+            10,
+            (int)env('WORKERMAN.DEVICE_HEARTBEAT_TIMEOUT', 300)
+        );
+        $this->handshakeTimeout = max(
+            10,
+            (int)env('WORKERMAN.HANDSHAKE_TIMEOUT', 30)
+        );
+        $this->bizBindTimeout = max(
+            10,
+            (int)env('WORKERMAN.BIZ_BIND_TIMEOUT', 60)
+        );
+
         $this->initServices();
         $this->registry = new HandlerRegistry();
     }
@@ -76,6 +98,11 @@ class RpaSocketService
                 // Redis 暂时不可用时不中断进程启动：保留已构建的惰性句柄，
                 // 后续业务调用失败会由 redisGuard 触发重建
                 $this->setLog('Redis 初始连接失败，等待自动重建: ' . $e->getMessage(), 'error');
+            }
+
+            if (isset($this->repository)) {
+                $this->repository->replaceRedis($this->redis);
+                return;
             }
 
             $this->repository = new ConnectionRepository($this->redis);
@@ -115,7 +142,7 @@ class RpaSocketService
 
         try {
             $this->initServices(true);
-            return true;
+            return $this->pingRedis();
         } catch (\Throwable $e) {
             $this->setLog('Redis 强制重建异常: ' . $e->getMessage(), 'error');
             return false;
@@ -132,8 +159,7 @@ class RpaSocketService
         }
 
         try {
-            $this->redis->handler()->ping();
-            return true;
+            return $this->redis->handler()->ping() !== false;
         } catch (\Throwable $e) {
             return false;
         }
@@ -180,7 +206,13 @@ class RpaSocketService
 
                 $this->worker->uidConnections[$connection->uid] = $connection;
                 try {
-                    $this->repository->bindConnection($connection->uid, (int)$this->worker->id);
+                    $bound = $this->redisGuard->run(function () use ($connection): bool {
+                        $this->repository->bindConnection($connection->uid, (int)$this->worker->id);
+                        return true;
+                    }, false, '握手连接绑定');
+                    if (!$bound) {
+                        throw new \RuntimeException('Redis连接暂不可用');
+                    }
                 } catch (\Throwable $e) {
                     $this->setLog([
                         '阶段' => 'ws_handshake',
@@ -344,6 +376,7 @@ class RpaSocketService
                 $this->updateDeviceOfflineStatus($deviceId);
             }
             if (isset($connection->uid)) {
+                $this->redisGuard->run(fn() => $this->repository->forgetConnection($uid), null, '关闭连接解绑');
                 $this->worker->uidConnections = $this->deviceUnbindService->execute($uid, $deviceId, $userId, $sourceType, $this->worker->uidConnections ?? []);
             }
             unset($connection->uid, $connection->lastHeartbeat, $connection->deviceid, $connection->closeReason);
@@ -447,7 +480,7 @@ class RpaSocketService
                 continue;
             }
             $uid = (string)($connection->uid ?? '');
-            if ($uid === '' && ($now - $connectedAt) > 30) {
+            if ($uid === '' && ($now - $connectedAt) > $this->handshakeTimeout) {
                 $toClose[] = [$connection, 'ws_handshake_timeout', 'WebSocket握手超时', ''];
             }
         }
@@ -461,7 +494,7 @@ class RpaSocketService
                 continue;
             }
             $handshakeAt = (int)($connection->handshakeAt ?? $connection->connectedAt ?? 0);
-            if ($handshakeAt > 0 && ($now - $handshakeAt) > 60) {
+            if ($handshakeAt > 0 && ($now - $handshakeAt) > $this->bizBindTimeout) {
                 $toClose[] = [$connection, 'biz_bind_timeout', '业务绑定超时', (string)$uid];
             }
         }
@@ -502,7 +535,7 @@ class RpaSocketService
                     continue;
                 }
 
-                if ((time() - $connection->lastHeartbeat) > 60) {
+                if ((time() - $connection->lastHeartbeat) > $this->deviceHeartbeatTimeout) {
                     $deviceId = (string)($connection->deviceid ?? '');
                     if (!$this->repository->markDeviceOffline($deviceId, (string)$uid)) {
                         $this->closeWithReason($connection, '心跳超时（标记离线失败）');
@@ -998,7 +1031,7 @@ class RpaSocketService
     /**
      * 处理跨进程 worker 私有频道消息：发消息 / 踢线 / 延迟踢线 / 关闭Web用户连接。
      */
-    private function handleWorkerChannelMessage($message): void
+    private function handleWorkerChannelMessage(mixed $message): void
     {
         $message = is_array($message) ? $message : [];
         $uid = (string)($message['uid'] ?? '');

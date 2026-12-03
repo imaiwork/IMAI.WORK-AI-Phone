@@ -3,8 +3,13 @@
 namespace app\api\logic\aiPersona;
 
 use app\api\logic\ApiLogic;
+use app\api\logic\shanjian\ShanjianVideoSettingLogic;
 use app\common\model\aiPersona\AiPersona;
 use app\common\model\aiPersona\AiPersonaCopywritingLibrary;
+use app\common\model\aiPersona\AiPersonaSynthesisConfig;
+use app\common\model\aiPersona\CopywritingGroup;
+use app\common\model\aiPersona\Material;
+use app\common\model\aiPersona\MaterialGroup;
 use app\common\model\aiPersona\AiPersonaCopywritingLibraryPlatformUse;
 use app\common\model\aiPersona\AiPersonaCopywritingLibraryUseLog;
 use app\common\model\shanjian\SystemMusicGroup;
@@ -141,7 +146,7 @@ class CopywritingLibraryLogic extends ApiLogic
                 return false;
             }
 
-            self::$returnData = self::withMusicGroupName($library->toArray());
+            self::$returnData = self::withBindingNames($library->toArray());
             return true;
         } catch (\Throwable $e) {
             self::setError($e->getMessage());
@@ -170,6 +175,61 @@ class CopywritingLibraryLogic extends ApiLogic
 
             AiPersonaCopywritingLibrary::destroy($delIds);
             self::$returnData = ['id' => array_values($delIds)];
+            return true;
+        } catch (\Throwable $e) {
+            self::setError($e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 把选中的视频驱动文案改到同一个文案分组。只改分组，不改文案内容，也不记成「已改过」。
+     * copy_group_id 为 0 时回到未分组。一次只能移动同一种子类型。
+     */
+    public static function batchMoveGroup(array $params): bool
+    {
+        try {
+            $personaId = (int)($params['persona_id'] ?? 0);
+            self::assertPersona($personaId, self::$uid);
+            $ids = array_values(array_unique(array_filter(array_map('intval', (array)($params['ids'] ?? [])), function ($id) {
+                return $id > 0;
+            })));
+            if (!$ids) {
+                self::setError('请选择要移动的文案');
+                return false;
+            }
+
+            $rows = AiPersonaCopywritingLibrary::where('user_id', self::$uid)
+                ->where('persona_id', $personaId)
+                ->whereIn('id', $ids)
+                ->field('id,library_type,driver_type')
+                ->select()
+                ->toArray();
+            if (count($rows) !== count($ids)) {
+                self::setError('文案不存在');
+                return false;
+            }
+            $libraryTypes = array_values(array_unique(array_map('intval', array_column($rows, 'library_type'))));
+            $driverTypes = array_values(array_unique(array_map('intval', array_column($rows, 'driver_type'))));
+            if ($libraryTypes !== [AiPersonaCopywritingLibrary::LIBRARY_TYPE_VIDEO_DRIVER] || count($driverTypes) !== 1) {
+                self::setError('只能移动同一种视频驱动文案');
+                return false;
+            }
+
+            $groupId = max(0, (int)($params['copy_group_id'] ?? 0));
+            if ($groupId > 0 && !CopywritingGroupLogic::owns(self::$uid, $personaId, $groupId, $driverTypes[0])) {
+                self::setError('文案分组不存在');
+                return false;
+            }
+
+            $count = (int)AiPersonaCopywritingLibrary::where('user_id', self::$uid)
+                ->where('persona_id', $personaId)
+                ->whereIn('id', $ids)
+                ->update([
+                    'copy_group_id' => $groupId,
+                    'update_time' => time(),
+                ]);
+            self::$returnData = ['count' => $count];
             return true;
         } catch (\Throwable $e) {
             self::setError($e->getMessage());
@@ -241,8 +301,7 @@ class CopywritingLibraryLogic extends ApiLogic
         try {
             self::assertPersona((int)$params['persona_id'], self::$uid);
             $tempFile = self::downloadImportFile($fileUrl);
-            $spreadsheet = SpreadsheetService::load($tempFile);
-            $rows = $spreadsheet->getActiveSheet()->toArray(null, true, true, true);
+            $rows = self::loadImportRows($tempFile);
 
             $layout = self::resolveImportLayout(
                 (int)$params['library_type'],
@@ -258,7 +317,18 @@ class CopywritingLibraryLogic extends ApiLogic
             $params['_import_layout'] = $layout['layout'];
             // 背景音乐列按表头定位（新闻体 E 列 / 口播与素材混剪 F 列），没这一列就整列不绑定
             $params['_import_music_col'] = (string)($layout['music_col'] ?? '');
+            $params['_import_material_col'] = (string)($layout['material_col'] ?? '');
+            $params['_import_copy_col'] = (string)($layout['copy_col'] ?? '');
             $params['_import_group_map'] = self::musicGroupNameMap();
+            $params['_import_material_group_map'] = self::materialGroupNameMap(
+                (int)$params['persona_id'],
+                self::$uid
+            );
+            $params['_import_copy_group_map'] = self::copyGroupNameMap(
+                (int)$params['persona_id'],
+                self::$uid,
+                (int)$params['driver_type']
+            );
 
             $success = 0;
             $fail = 0;
@@ -266,6 +336,8 @@ class CopywritingLibraryLogic extends ApiLogic
             $insertRows = [];
             $seen = [];
             $warnedGroups = [];
+            $warnedMaterialGroups = [];
+            $warnedCopyGroups = [];
             $now = time();
 
             foreach ($rows as $rowNo => $row) {
@@ -278,11 +350,19 @@ class CopywritingLibraryLogic extends ApiLogic
                 try {
                     $data = self::buildImportRow($params, $row, self::$uid, $now);
                     $fingerprint = self::fingerprint($data);
-                    if (isset($seen[$fingerprint]) || self::isDuplicate($data)) {
+                    if (isset($seen[$fingerprint])) {
                         throw new \Exception('相同文案已存在');
                     }
                     $seen[$fingerprint] = true;
-                    $insertRows[] = $data;
+                    $existingId = self::duplicateId($data);
+                    if ($existingId > 0) {
+                        // 同一条文案再导入时不新增，只把这次对上的分组补绑上去
+                        if (!self::bindImportedGroups($existingId, $data, $now)) {
+                            throw new \Exception('相同文案已存在');
+                        }
+                    } else {
+                        $insertRows[] = $data;
+                    }
                     $success++;
 
                     // 分组名匹配不上不算错误（按未绑定处理），只提示一次，避免整列刷屏
@@ -293,6 +373,24 @@ class CopywritingLibraryLogic extends ApiLogic
                     ) {
                         $warnedGroups[$musicName] = true;
                         $warnings[] = '背景音乐分组「' . $musicName . '」不存在，已按未绑定处理';
+                    }
+                    $materialName = self::readImportMaterialGroupName($params, $row);
+                    if ((int)$params['library_type'] !== AiPersonaCopywritingLibrary::LIBRARY_TYPE_PUBLISH
+                        && $materialName !== ''
+                        && !isset($params['_import_material_group_map'][$materialName])
+                        && !isset($warnedMaterialGroups[$materialName])
+                    ) {
+                        $warnedMaterialGroups[$materialName] = true;
+                        $warnings[] = '素材分组「' . $materialName . '」名称未对上，已按未绑定导入';
+                    }
+                    $copyName = self::readImportCopyGroupName($params, $row);
+                    if ((int)$params['library_type'] !== AiPersonaCopywritingLibrary::LIBRARY_TYPE_PUBLISH
+                        && $copyName !== ''
+                        && !isset($params['_import_copy_group_map'][$copyName])
+                        && !isset($warnedCopyGroups[$copyName])
+                    ) {
+                        $warnedCopyGroups[$copyName] = true;
+                        $warnings[] = '文案分组「' . $copyName . '」名称未对上，已按未绑定导入';
                     }
                 } catch (\Throwable $e) {
                     $fail++;
@@ -442,7 +540,8 @@ class CopywritingLibraryLogic extends ApiLogic
             AiPersonaCopywritingLibrary::LIBRARY_TYPE_VIDEO_DRIVER,
             $driverType,
             (int)self::configValue($config, 'library_use_mode', self::USE_MODE_RANDOM),
-            (int)self::configValue($config, 'library_reuse_mode', self::REUSE_MODE_ONCE)
+            (int)self::configValue($config, 'library_reuse_mode', self::REUSE_MODE_ONCE),
+            AiPersonaSynthesisConfig::resolveTypeCopywritingGroupIds($config, $shanjianType)
         );
     }
 
@@ -633,8 +732,13 @@ class CopywritingLibraryLogic extends ApiLogic
         int $libraryType,
         int $driverType,
         int $useMode,
-        int $reuseMode
+        int $reuseMode,
+        array $copyGroupIds = []
     ): ?array {
+        $copyGroupIds = array_values(array_unique(array_filter(
+            array_map('intval', $copyGroupIds),
+            static fn(int $id): bool => $id > 0
+        )));
         Db::startTrans();
         try {
             $query = AiPersonaCopywritingLibrary::where('user_id', $userId)
@@ -642,6 +746,10 @@ class CopywritingLibraryLogic extends ApiLogic
                 ->where('library_type', $libraryType)
                 ->where('driver_type', $driverType)
                 ->where('status', AiPersonaCopywritingLibrary::STATUS_ENABLED);
+            // 空列表 = 该类型全部文案（含未分组）。有列表时，这几个分组合在一起取 1 条。
+            if ($copyGroupIds !== []) {
+                $query->whereIn('copy_group_id', $copyGroupIds);
+            }
 
             // 顺序使用：按 id 轮询（查上次用的 id，取下一条），与随机规则无关
             // 随机使用：才受「只用一次 / 可重复」约束
@@ -868,6 +976,18 @@ class CopywritingLibraryLogic extends ApiLogic
         }
 
         $now = time();
+        $isVideoDriver = $libraryType === AiPersonaCopywritingLibrary::LIBRARY_TYPE_VIDEO_DRIVER;
+        $materialGroupIds = $isVideoDriver ? self::resolveMaterialGroupIds($params) : [];
+        $materialGroupId = $materialGroupIds[0] ?? 0;
+        $copyGroupId = $isVideoDriver ? max(0, (int)($params['copy_group_id'] ?? 0)) : 0;
+        foreach ($materialGroupIds as $groupId) {
+            if (!MaterialGroupLogic::owns($userId, $personaId, $groupId)) {
+                throw new \Exception('素材分组不存在');
+            }
+        }
+        if ($copyGroupId > 0 && !CopywritingGroupLogic::owns($userId, $personaId, $copyGroupId, $driverType)) {
+            throw new \Exception('文案分组不存在');
+        }
         return [
             'user_id' => $userId,
             'persona_id' => $personaId,
@@ -879,9 +999,12 @@ class CopywritingLibraryLogic extends ApiLogic
             'publish_title' => $publishTitle,
             'publish_content' => $publishContent,
             'publish_topic' => $publishTopic,
-            'music_group_id' => $libraryType === AiPersonaCopywritingLibrary::LIBRARY_TYPE_VIDEO_DRIVER
+            'music_group_id' => $isVideoDriver
                 ? max(0, (int)($params['music_group_id'] ?? 0))
                 : 0,
+            'material_group_id' => $materialGroupId,
+            'material_group_ids' => $materialGroupIds === [] ? '' : implode(',', $materialGroupIds),
+            'copy_group_id' => $copyGroupId,
             'source' => $source,
             'sort' => (int)($params['sort'] ?? 0),
             'status' => isset($params['status']) ? (int)$params['status'] : AiPersonaCopywritingLibrary::STATUS_ENABLED,
@@ -961,20 +1084,244 @@ class CopywritingLibraryLogic extends ApiLogic
         // 背景音乐分组只对视频驱动文案有意义，发布文案忽略该列
         if ($libraryType !== AiPersonaCopywritingLibrary::LIBRARY_TYPE_PUBLISH) {
             $raw['music_group_id'] = self::resolveImportMusicGroupId($params, $row);
+            $raw['material_group_id'] = self::resolveImportMaterialGroupId($params, $row);
+            $raw['copy_group_id'] = self::resolveImportCopyGroupId($params, $row);
         }
 
         return self::normalizeSaveData($raw, $userId, AiPersonaCopywritingLibrary::SOURCE_IMPORT);
     }
 
+    /**
+     * PhpSpreadsheet 的 toArray 只扫到文件里写的 dimension。
+     * WPS 经常把 dimension 停在「素材分组」这一列，后面的「文案分组」格子还在，但读不到。
+     * 这里先按单元格读，再用压缩包里的工作表把空着的格子补上。
+     */
+    private static function loadImportRows(string $file): array
+    {
+        $fromXml = self::readXlsxRows($file);
+        $rows = [];
+        try {
+            $spreadsheet = SpreadsheetService::load($file);
+            $sheet = $spreadsheet->getActiveSheet();
+            if (method_exists($sheet, 'garbageCollect')) {
+                $sheet->garbageCollect();
+            }
+            $rows = $sheet->toArray(null, true, false, true);
+            foreach ($rows as $rowNo => $line) {
+                if (!is_array($line)) {
+                    continue;
+                }
+                foreach ($line as $col => $value) {
+                    if (is_object($value) && method_exists($value, 'getPlainText')) {
+                        $rows[$rowNo][$col] = $value->getPlainText();
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            if ($fromXml === []) {
+                throw $e;
+            }
+        }
+        if ($rows === []) {
+            return $fromXml;
+        }
+        return self::overlayImportCells($rows, $fromXml);
+    }
+
+    /** XML 里有字、表格结果是空的格子，用 XML 的值补上。已经读到的格子不动。 */
+    private static function overlayImportCells(array $base, array $extra): array
+    {
+        foreach ($extra as $rowNo => $line) {
+            if (!is_array($line)) {
+                continue;
+            }
+            if (!isset($base[$rowNo]) || !is_array($base[$rowNo])) {
+                $base[$rowNo] = $line;
+                continue;
+            }
+            foreach ($line as $col => $value) {
+                if (self::cleanText($value) === '') {
+                    continue;
+                }
+                if (!array_key_exists($col, $base[$rowNo]) || self::cleanText($base[$rowNo][$col]) === '') {
+                    $base[$rowNo][$col] = $value;
+                }
+            }
+        }
+        return $base;
+    }
+
+    private static function readXlsxRows(string $file): array
+    {
+        if (!class_exists(\ZipArchive::class)) {
+            return [];
+        }
+        $zip = new \ZipArchive();
+        if ($zip->open($file) !== true) {
+            return [];
+        }
+        $shared = self::xlsxSharedStrings($zip);
+        $names = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $name = str_replace('\\', '/', (string)$zip->getNameIndex($i));
+            if (preg_match('#^xl/worksheets/sheet\d+\.xml$#i', $name)) {
+                $names[] = $name;
+            }
+        }
+        sort($names);
+        $best = [];
+        foreach ($names as $name) {
+            $xml = $zip->getFromName($name);
+            if ($xml === false || $xml === '') {
+                continue;
+            }
+            $rows = self::parseWorksheetRows($xml, $shared);
+            if (self::sheetHasImportHeader($rows)) {
+                $zip->close();
+                return $rows;
+            }
+            if ($best === [] && $rows !== []) {
+                $best = $rows;
+            }
+        }
+        $zip->close();
+        return $best;
+    }
+
+    private static function sheetHasImportHeader(array $rows): bool
+    {
+        $header = $rows[4] ?? [];
+        if (!is_array($header)) {
+            return false;
+        }
+        foreach ($header as $value) {
+            if (in_array(self::headerLabel($value), ['视频制作标题', '视频制作内容', '视频发布标题'], true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static function xlsxSharedStrings(\ZipArchive $zip): array
+    {
+        $xml = $zip->getFromName('xl/sharedStrings.xml');
+        if ($xml === false || $xml === '') {
+            return [];
+        }
+        $root = self::loadSpreadsheetXml($xml);
+        if ($root === null) {
+            return [];
+        }
+        $shared = [];
+        foreach ($root->si as $item) {
+            if (isset($item->t) && (string)$item->t !== '') {
+                $shared[] = (string)$item->t;
+                continue;
+            }
+            $text = '';
+            foreach ($item->r as $run) {
+                $text .= (string)$run->t;
+            }
+            $shared[] = $text;
+        }
+        return $shared;
+    }
+
+    private static function parseWorksheetRows(string $xml, array $shared): array
+    {
+        $root = self::loadSpreadsheetXml($xml);
+        if ($root === null || !isset($root->sheetData->row)) {
+            return [];
+        }
+        $rows = [];
+        foreach ($root->sheetData->row as $row) {
+            $rowNo = (int)$row['r'];
+            if ($rowNo <= 0) {
+                continue;
+            }
+            foreach ($row->c as $cell) {
+                if (!preg_match('/^([A-Z]+)(\d+)$/i', (string)$cell['r'], $match)) {
+                    continue;
+                }
+                $rows[$rowNo][strtoupper($match[1])] = self::worksheetCellValue($cell, $shared);
+            }
+        }
+        return $rows;
+    }
+
+    private static function worksheetCellValue(\SimpleXMLElement $cell, array $shared): string
+    {
+        $type = (string)$cell['t'];
+        if ($type === 'inlineStr') {
+            if (isset($cell->is->t) && (string)$cell->is->t !== '') {
+                return (string)$cell->is->t;
+            }
+            $text = '';
+            if (isset($cell->is->r)) {
+                foreach ($cell->is->r as $run) {
+                    $text .= (string)$run->t;
+                }
+            }
+            return $text;
+        }
+        $value = isset($cell->v) ? (string)$cell->v : '';
+        if ($type === 's') {
+            return $shared[(int)$value] ?? '';
+        }
+        return $value;
+    }
+
+    private static function loadSpreadsheetXml(string $xml): ?\SimpleXMLElement
+    {
+        $xml = preg_replace('/^\xEF\xBB\xBF/', '', $xml);
+        $xml = preg_replace('/\sxmlns(:\w+)?="[^"]*"/', '', (string)$xml);
+        $previous = libxml_use_internal_errors(true);
+        $parsed = simplexml_load_string($xml);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+        return $parsed instanceof \SimpleXMLElement ? $parsed : null;
+    }
+
     /** 表头行里定位「背景音乐」列；老模板没有这一列时返回空串 */
     private static function detectMusicColumn(array $headerRow): string
     {
+        return self::detectHeaderColumn($headerRow, '背景音乐');
+    }
+
+    /** 表头行里定位「素材分组」列；老模板没有这一列时返回空串 */
+    private static function detectMaterialColumn(array $headerRow): string
+    {
+        return self::detectHeaderColumn($headerRow, '素材分组');
+    }
+
+    /** 表头行里定位「文案分组」列；老模板没有这一列时返回空串 */
+    private static function detectCopyColumn(array $headerRow): string
+    {
+        return self::detectHeaderColumn($headerRow, '文案分组');
+    }
+
+    private static function detectHeaderColumn(array $headerRow, string $header): string
+    {
         foreach ($headerRow as $col => $value) {
-            if (self::cleanText($value) === '背景音乐') {
+            if (self::headerLabel($value) === $header) {
                 return (string)$col;
             }
         }
         return '';
+    }
+
+    /**
+     * 表头只认列名本身。去掉首尾空白、全角空格和括号备注，
+     * 避免 WPS 多写一个空格或「（选填）」就当成没有这一列。
+     */
+    private static function headerLabel($value): string
+    {
+        $text = self::cleanText($value);
+        $lines = preg_split("/\n/u", $text) ?: [];
+        $text = self::cleanMusicGroupName($lines[0] ?? '');
+        $text = preg_replace('/[（(].*/u', '', $text);
+        $text = preg_replace('/[\s\x{3000}\x{00A0}\x{200B}\x{FEFF}]+/u', '', is_string($text) ? $text : '');
+        return is_string($text) ? $text : '';
     }
 
     /** 分组名 → id；与导入、保存共用同一套名称归一，保证「绝对匹配」口径一致 */
@@ -1010,6 +1357,101 @@ class CopywritingLibraryLogic extends ApiLogic
     }
 
     /**
+     * 只匹配当前素材模式的分组。另一模式里的同名分组不当作命中。
+     *
+     * @return array<string, int>
+     */
+    private static function materialGroupNameMap(int $personaId, int $userId): array
+    {
+        $keepOriginal = ShanjianVideoSettingLogic::resolvePersonaMaterialUseMode($personaId)
+            === ShanjianVideoSettingLogic::MATERIAL_USE_MODE_ORIGINAL
+            ? Material::KEEP_ORIGINAL_YES
+            : Material::KEEP_ORIGINAL_NO;
+        $rows = MaterialGroup::where('user_id', $userId)
+            ->where('persona_id', $personaId)
+            ->where('keep_original', $keepOriginal)
+            ->field('id,name')
+            ->select()
+            ->toArray();
+        $map = [];
+        foreach ($rows as $row) {
+            $name = self::cleanMusicGroupName($row['name'] ?? '');
+            if ($name !== '' && !isset($map[$name])) {
+                $map[$name] = (int)($row['id'] ?? 0);
+            }
+        }
+        return $map;
+    }
+
+    private static function readImportMaterialGroupName(array $params, array $row): string
+    {
+        $col = (string)($params['_import_material_col'] ?? '');
+        if ($col === '') {
+            return '';
+        }
+        return self::cleanMusicGroupName($row[$col] ?? '');
+    }
+
+    private static function resolveImportMaterialGroupId(array $params, array $row): int
+    {
+        $name = self::readImportMaterialGroupName($params, $row);
+        if ($name === '') {
+            return 0;
+        }
+        $map = is_array($params['_import_material_group_map'] ?? null) ? $params['_import_material_group_map'] : [];
+        return max(0, (int)($map[$name] ?? 0));
+    }
+
+    /**
+     * 只匹配本次导入的视频驱动子类型。新闻体、口播、素材混剪的同名分组互不当作命中。
+     *
+     * @return array<string, int>
+     */
+    private static function copyGroupNameMap(int $personaId, int $userId, int $driverType): array
+    {
+        if (!in_array($driverType, [
+            AiPersonaCopywritingLibrary::DRIVER_TYPE_NEWS,
+            AiPersonaCopywritingLibrary::DRIVER_TYPE_ORAL,
+            AiPersonaCopywritingLibrary::DRIVER_TYPE_MATERIAL_MIXCUT,
+        ], true)) {
+            return [];
+        }
+        $rows = CopywritingGroup::where('user_id', $userId)
+            ->where('persona_id', $personaId)
+            ->where('driver_type', $driverType)
+            ->field('id,name')
+            ->select()
+            ->toArray();
+        $map = [];
+        foreach ($rows as $row) {
+            $name = self::cleanMusicGroupName($row['name'] ?? '');
+            if ($name !== '' && !isset($map[$name])) {
+                $map[$name] = (int)($row['id'] ?? 0);
+            }
+        }
+        return $map;
+    }
+
+    private static function readImportCopyGroupName(array $params, array $row): string
+    {
+        $col = (string)($params['_import_copy_col'] ?? '');
+        if ($col === '') {
+            return '';
+        }
+        return self::cleanMusicGroupName($row[$col] ?? '');
+    }
+
+    private static function resolveImportCopyGroupId(array $params, array $row): int
+    {
+        $name = self::readImportCopyGroupName($params, $row);
+        if ($name === '') {
+            return 0;
+        }
+        $map = is_array($params['_import_copy_group_map'] ?? null) ? $params['_import_copy_group_map'] : [];
+        return max(0, (int)($map[$name] ?? 0));
+    }
+
+    /**
      * 分组名归一：只去首尾空白（含全角空格/不换行空格），不做大小写或模糊匹配。
      * 导入时 Excel 里手填的名字常带尾空格，直接比较会漏配。
      */
@@ -1020,12 +1462,23 @@ class CopywritingLibraryLogic extends ApiLogic
         return is_string($value) ? $value : '';
     }
 
-    /** 单条文案补齐 music_group_name，前端列表/详情直接展示 */
-    private static function withMusicGroupName(array $row): array
+    /** 单条文案补齐分组名，前端列表/详情直接展示 */
+    private static function withBindingNames(array $row): array
     {
-        $groupId = (int)($row['music_group_id'] ?? 0);
-        $row['music_group_name'] = $groupId > 0
-            ? (string)SystemMusicGroup::where('id', $groupId)->value('name')
+        $musicGroupId = (int)($row['music_group_id'] ?? 0);
+        $materialGroupId = (int)($row['material_group_id'] ?? 0);
+        $copyGroupId = (int)($row['copy_group_id'] ?? 0);
+        $row['music_group_id'] = $musicGroupId;
+        $row['material_group_id'] = $materialGroupId;
+        $row['copy_group_id'] = $copyGroupId;
+        $row['music_group_name'] = $musicGroupId > 0
+            ? (string)SystemMusicGroup::where('id', $musicGroupId)->value('name')
+            : '';
+        $row['material_group_name'] = $materialGroupId > 0
+            ? (string)MaterialGroup::where('id', $materialGroupId)->value('name')
+            : '';
+        $row['copy_group_name'] = $copyGroupId > 0
+            ? (string)CopywritingGroup::where('id', $copyGroupId)->value('name')
             : '';
         return $row;
     }
@@ -1060,6 +1513,8 @@ class CopywritingLibraryLogic extends ApiLogic
             'warnings' => [],
             'error' => '',
             'music_col' => self::detectMusicColumn($headerRow),
+            'material_col' => self::detectMaterialColumn($headerRow),
+            'copy_col' => self::detectCopyColumn($headerRow),
         ];
         if ($libraryType === AiPersonaCopywritingLibrary::LIBRARY_TYPE_PUBLISH) {
             $expected = self::expectedHeaders($libraryType, $driverType);
@@ -1086,8 +1541,10 @@ class CopywritingLibraryLogic extends ApiLogic
             if (!self::containsExpectedHeader($headerRow, $paired) && !self::containsExpectedHeader($headerRow, $legacy)) {
                 $blank['layout'] = 'loose_news';
                 $blank['start_row'] = 1;
-                // 无表头时第 4 行是数据行，不能拿它当归宿列
+                // 无表头时第 4 行是数据行，不能拿它当分组列
                 $blank['music_col'] = '';
+                $blank['material_col'] = '';
+                $blank['copy_col'] = '';
                 $blank['warnings'] = ['未检测到模板表头，已按每行一组新闻标题导入'];
                 return $blank;
             }
@@ -1142,6 +1599,43 @@ class CopywritingLibraryLogic extends ApiLogic
         }
     }
 
+    /**
+     * 文案绑定的素材分组。客户端传数组时以数组为准，空数组表示不绑定。
+     * 只有旧数据或导入只带了单个 material_group_id 时，才回退到那一个。
+     *
+     * @return array<int, int>
+     */
+    public static function parseMaterialGroupIds(mixed $raw, int $fallbackId = 0): array
+    {
+        if (is_array($raw)) {
+            $parts = $raw;
+            $fallbackId = 0;
+        } else {
+            $text = trim((string)$raw);
+            $parts = $text === '' ? [] : explode(',', $text);
+        }
+        $ids = [];
+        foreach ($parts as $part) {
+            $id = (int)$part;
+            if ($id > 0) {
+                $ids[$id] = $id;
+            }
+        }
+        if ($ids === [] && $fallbackId > 0) {
+            $ids[$fallbackId] = $fallbackId;
+        }
+        return array_values($ids);
+    }
+
+    /** @return array<int, int> */
+    private static function resolveMaterialGroupIds(array $params): array
+    {
+        if (array_key_exists('material_group_ids', $params) && is_array($params['material_group_ids'])) {
+            return self::parseMaterialGroupIds($params['material_group_ids']);
+        }
+        return self::parseMaterialGroupIds($params['material_group_ids'] ?? '', (int)($params['material_group_id'] ?? 0));
+    }
+
     private static function isDuplicate(array $data, int $excludeId = 0): bool
     {
         $query = AiPersonaCopywritingLibrary::where('user_id', (int)$data['user_id'])
@@ -1158,6 +1652,46 @@ class CopywritingLibraryLogic extends ApiLogic
             $query->where('id', '<>', $excludeId);
         }
         return !$query->findOrEmpty()->isEmpty();
+    }
+
+    private static function duplicateId(array $data): int
+    {
+        $id = AiPersonaCopywritingLibrary::where('user_id', (int)$data['user_id'])
+            ->where('persona_id', (int)$data['persona_id'])
+            ->where('library_type', (int)$data['library_type'])
+            ->where('driver_type', (int)$data['driver_type'])
+            ->where('title', (string)$data['title'])
+            ->where('content', (string)$data['content'])
+            ->where('topic', (string)$data['topic'])
+            ->where('publish_title', (string)($data['publish_title'] ?? ''))
+            ->where('publish_content', (string)($data['publish_content'] ?? ''))
+            ->where('publish_topic', (string)($data['publish_topic'] ?? ''))
+            ->order('id', 'desc')
+            ->value('id');
+        return (int)$id;
+    }
+
+    /** 再导入同一条文案时，只补上这次对上名称的分组，空单元格不把原来的绑定清掉 */
+    private static function bindImportedGroups(int $id, array $data, int $now): bool
+    {
+        $update = [];
+        foreach (['music_group_id', 'material_group_id', 'copy_group_id'] as $field) {
+            $value = (int)($data[$field] ?? 0);
+            if ($value > 0) {
+                $update[$field] = $value;
+            }
+        }
+        if (isset($update['material_group_id'])) {
+            $update['material_group_ids'] = (string)$update['material_group_id'];
+        }
+        if ($update === []) {
+            return false;
+        }
+        $update['update_time'] = $now;
+        AiPersonaCopywritingLibrary::where('id', $id)
+            ->where('user_id', (int)$data['user_id'])
+            ->update($update);
+        return true;
     }
 
     private static function fingerprint(array $data): string

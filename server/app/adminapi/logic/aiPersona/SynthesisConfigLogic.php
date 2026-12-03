@@ -396,11 +396,28 @@ class SynthesisConfigLogic extends BaseLogic
                     ? AiPersonaSynthesisConfig::MATERIAL_GROUP_ON
                     : AiPersonaSynthesisConfig::MATERIAL_GROUP_OFF,
                 'material_group_ids' => AiPersonaSynthesisConfig::resolveTypeMaterialGroupIdsForDisplay($data, $type),
+                'copywriting_group_enabled' => AiPersonaSynthesisConfig::resolveTypeCopywritingGroupEnabled($data, $type)
+                    ? AiPersonaSynthesisConfig::MATERIAL_GROUP_ON
+                    : AiPersonaSynthesisConfig::MATERIAL_GROUP_OFF,
+                'copywriting_group_ids' => AiPersonaSynthesisConfig::resolveTypeCopywritingGroupIdsForDisplay($data, $type),
+                'copywriting_group_id' => AiPersonaSynthesisConfig::resolveTypeCopywritingGroupIdForDisplay($data, $type),
             ];
         }
         $data['type_config'] = $typeConfig;
         $data['material_groups'] = self::materialGroupOptions($data);
+        $data['copywriting_groups'] = self::copywritingGroupOptions($data);
         return $data;
+    }
+
+    /** 该人设的视频驱动文案分组，供视频剪辑「指定文案分组」一次带出，与 API 端同口径。 */
+    private static function copywritingGroupOptions(array $data): array
+    {
+        $personaId = (int)($data['persona_id'] ?? 0);
+        $userId = (int)($data['user_id'] ?? 0);
+        if ($personaId <= 0 || $userId <= 0) {
+            return [];
+        }
+        return \app\api\logic\aiPersona\CopywritingGroupLogic::optionsForPersona($userId, $personaId);
     }
 
     /**

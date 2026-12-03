@@ -3,6 +3,7 @@
 namespace app\common\service\chat;
 
 use app\common\enum\ChatEnum;
+use app\common\exception\ChatModelUnavailableException;
 use app\common\logic\AccountLogLogic;
 use app\common\model\chat\ModelsCost;
 use app\common\model\user\User;
@@ -21,7 +22,7 @@ class ChatBillingService
         }
         $modelCost = self::findModelCost($modelKey);
         if ($modelCost === null) {
-            throw new \Exception('对话模型已被下架');
+            throw new ChatModelUnavailableException('对话模型已被下架');
         }
         $need = self::estimateMinimumPoints($modelCost);
         $userInfo = User::findOrEmpty($userId)->toArray();

@@ -666,6 +666,7 @@ const pendingDemoTask = ref<TaskItem | null>(null);
 const demoParams = ref<Record<string, any>>({});
 let demoContextPromise: Promise<void> | null = null;
 let suppressTaskEditUntil = 0;
+let singlePlatformDurationMins: number | null = null;
 
 const newTask = reactive({
     scene: TaskScene.COMMENT_GET_CUSTOMER as number,
@@ -917,6 +918,7 @@ const handleEditTask = (task: TaskItem) => {
     const [start, end] = task.time.split("-");
     newTask.startTime = start;
     newTask.endTime = end;
+    singlePlatformDurationMins = isEndTimeDisabled.value ? MINUTES_PER_PLATFORM : null;
     updateEndTime();
 
     editingTaskId.value = task.id;
@@ -1121,6 +1123,8 @@ const openAddTaskModal = async () => {
     }
     newTask.startTime = DEFAULT_START_TIME;
     newTask.endTime = DEFAULT_END_TIME;
+    singlePlatformDurationMins = null;
+    updateEndTime();
     addTaskError.value = "";
     showAddTaskModal.value = true;
 };
@@ -1129,6 +1133,7 @@ const closeAddTaskModal = () => {
     suppressTaskEditUntil = Date.now() + 300;
     showAddTaskModal.value = false;
     editingTaskId.value = null;
+    singlePlatformDurationMins = null;
 };
 
 const handleTaskTypeChange = (e: any) => {
@@ -1160,10 +1165,16 @@ const handleEndTimeChange = (e: any) => {
 const updateEndTime = () => {
     if (!newTask.startTime) return;
     const startMins = timeToMins(newTask.startTime);
-    if (newTask.platforms.length > 1) {
-        newTask.endTime = minsToTime(startMins + newTask.platforms.length * MINUTES_PER_PLATFORM);
-    } else if (newTask.scene === SCENE_VIDEO_PUBLISH) {
-        newTask.endTime = minsToTime(startMins + MINUTES_PER_PLATFORM);
+    if (isEndTimeDisabled.value) {
+        // 进入自动时长模式前，保留单平台的自定义时长以便退出时恢复。
+        if (singlePlatformDurationMins === null) {
+            singlePlatformDurationMins = timeToMins(newTask.endTime) - startMins;
+        }
+        const platformCount = Math.max(newTask.platforms.length, 1);
+        newTask.endTime = minsToTime(startMins + platformCount * MINUTES_PER_PLATFORM);
+    } else if (singlePlatformDurationMins !== null) {
+        newTask.endTime = minsToTime(startMins + singlePlatformDurationMins);
+        singlePlatformDurationMins = null;
     }
 };
 

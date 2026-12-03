@@ -16,6 +16,7 @@ class ManualTaskSwitchService
     // 视频号任务
     public const SPH_CLUE = 'sph_clue'; // 自动获线索
     public const SPH_PRIVATE_TAKE = 'sph_private_take'; // 视频号私信接管
+    public const SPH_PUBLISH = 'sph_publish'; // 视频号发布(手动发布任务 + GEO 媒体投稿)
     // 抖音任务
     public const DY_SEARCH_FRIEND_ADD = 'dy_search_friend_add'; // 抖音账号搜寻获客-自动加好友
 
@@ -27,6 +28,7 @@ class ManualTaskSwitchService
         self::WECHAT_CIRCLE_INTERACT,
         self::SPH_CLUE,
         self::SPH_PRIVATE_TAKE,
+        self::SPH_PUBLISH,
         self::DY_SEARCH_FRIEND_ADD,
     ];
 

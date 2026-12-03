@@ -46,6 +46,11 @@ class MessageHandler extends BaseMessageHandler
     protected int $messageTaskId = 0;
     protected int $messageTaskType = 2;
     private const CONTEXT_TTL = 1296000;
+    // 每帧尾部只带最近几条来消息，原样带全量会额外增加 300+ 字节
+    private const REPLY_LAST_MESSAGE_LIMIT = 3;
+    // 生成期间心跳定时器被阻塞，设备重连后才能投递：等上线的最长时间与轮询间隔
+    private const REPLY_DEVICE_WAIT_TIMEOUT = 30;
+    private const REPLY_DEVICE_WAIT_INTERVAL = 1;
 
     public function handle(TcpConnection $connection, string $uid, array $payload): void
     {
@@ -638,6 +643,7 @@ class MessageHandler extends BaseMessageHandler
                         } else {
                         $replyPairs = [];
                         foreach ($messages as $message) {
+                            $this->keepDeviceHeartbeat();
                             $request['message'] = $message['message_content'];
                             list($request['message'], $messageType) = $this->parseContent($request['message']);
                             if ($reply->image_enable == 1 && $messageType === 2) {
@@ -737,6 +743,9 @@ class MessageHandler extends BaseMessageHandler
                         }
                         if (!empty($this->connection->replyMessage)) {
                             $this->setLog('发送消息:', 'msg');
+                            // 逐条回复下一条来消息只回一条，不能再按换行把单条回复拆成多条
+                            $replyStrategy = $request['replyStrategy'] ?? [];
+                            $replyStrategy['paragraph_enable'] = 0;
                             // 发送消息
                             $sendData = array(
                                 'device_code' => $this->payload['deviceId'],
@@ -749,7 +758,7 @@ class MessageHandler extends BaseMessageHandler
                                 'payload' => $request['payload'],
                                 'newMsgIds' => $request['newMsgIds'] ?? $newMsgIds,
                                 'reply_pairs' => $replyPairs,
-                                'replyStrategy' => $request['replyStrategy'],
+                                'replyStrategy' => $replyStrategy,
                             );
                             $this->send($sendData);
                         }
@@ -2157,7 +2166,7 @@ LUA;
                 $this->intentRecognition($payload);
             }
 
-            $this->sendResponse($this->uid, $payload, $payload['reply']);
+            $this->sendReplyFrames($payload);
 
             $payload['reply']['type'] = $request['message_type'] == 5 ? WorkerEnum::WEB_SEND_CARD_TEXT : WorkerEnum::WEB_SEND_PRIVATE_MESSAGE_TEXT;
             $this->sendToWeb($request['user'], $payload['reply']);
@@ -2166,6 +2175,137 @@ LUA;
         } catch (\Exception $e) {
             $this->setLog('send' . $e, 'error');
         }
+    }
+
+    /**
+     * 回复整帧下发。App 端收到 type=6 时只做
+     * StepManager.getSocketMessage().clear() + add()，一次等待只取队列第 0 条，
+     * 拆成多帧会互相覆盖，最终只执行其中一帧（2026-11-24 971 实测：5 帧只落了 2 条）。
+     * 因此必须按 imai 原生语义，一帧带完整 message_list。
+     */
+    private function sendReplyFrames(array $payload): void
+    {
+        $reply = $payload['reply'];
+        if (!is_array($reply) || (int)($payload['type'] ?? 0) !== 6 || !is_array($reply['content'] ?? null)) {
+            $this->sendResponse($this->replyTargetUid(), $payload, $reply);
+            return;
+        }
+
+        if (is_array($reply['lastMessageContent'] ?? null)) {
+            $reply['lastMessageContent'] = array_slice($reply['lastMessageContent'], -self::REPLY_LAST_MESSAGE_LIMIT);
+        }
+
+        $reply['reply_files'] = $this->getReplyFiles($reply['content']);
+        $this->sendReplyFrame($payload, $reply, time() + self::REPLY_DEVICE_WAIT_TIMEOUT);
+    }
+
+    private function sendReplyFrame(array $payload, array $reply, int $deadline): void
+    {
+        $uid = $this->replyTargetUid();
+        if ($uid === '') {
+            if (time() >= $deadline) {
+                $this->setLog('回复下发失败：设备未重新上线，回复未发送', 'error');
+                return;
+            }
+            Timer::add(self::REPLY_DEVICE_WAIT_INTERVAL, function () use ($payload, $reply, $deadline): void {
+                $this->sendReplyFrame($payload, $reply, $deadline);
+            }, [], false);
+            return;
+        }
+
+        $wire = json_encode($reply, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $this->setLog('回复目标连接:' . $uid . '，' . count($reply['content']) . ' 条，整帧约 ' . ($wire === false ? 0 : strlen($wire)) . ' 字节', 'msg');
+        if ($this->sendResponse($uid, $payload, $reply) === false) {
+            $this->setLog('回复下发失败：连接不可写，uid:' . $uid, 'error');
+        }
+    }
+
+    /**
+     * 逐条 AI 生成会长时间占用事件循环，10s 心跳定时器无法触发；
+     * App 约 50s 收不到心跳就会重连，重连后原连接上的待回复任务作废。
+     * 每次调模型前手动补发一次心跳，保证生成期间连接不断。
+     */
+    private function keepDeviceHeartbeat(): void
+    {
+        try {
+            $worker = $this->service->getWorker();
+            $sent = 0;
+            foreach ($worker->uidConnections as $uid => $conn) {
+                if (!isset($conn->clientType) || $conn->clientType !== 'device') {
+                    continue;
+                }
+                $conn->send(json_encode([
+                    'appType' => 0,
+                    'appVersion' => $conn->appversion ?? '',
+                    'content' => json_encode([
+                        'uid' => $uid,
+                        'workerId' => $worker->id,
+                    ], JSON_UNESCAPED_UNICODE),
+                    'deviceId' => $conn->deviceid ?? '',
+                    'messageId' => 0,
+                    'type' => 0,
+                ], JSON_UNESCAPED_UNICODE));
+                $sent++;
+            }
+            $this->setLog('补发心跳:' . $sent . ' 个设备连接', 'msg');
+        } catch (\Throwable $e) {
+            $this->setLog('补发心跳失败:' . $e->getMessage(), 'error');
+        }
+    }
+
+    /**
+     * 回复必须投到上传请求的那条连接上。同一设备可能同时挂着多条 socket
+     * （2026-11-24 971 实测：生成期间 App 另开一条新连接，两条并存，
+     * Redis 里的设备绑定被新连接覆盖），按绑定投递会把回复发到另一条连接，
+     * App 收下也不执行。上传连接断了才退回设备当前绑定。
+     */
+    private function replyTargetUid(): string
+    {
+        if (isset($this->connection) && $this->isConnectionOpen($this->connection)) {
+            return (string)$this->connection->uid;
+        }
+
+        $uid = $this->liveDeviceUid();
+        if ($uid !== '') {
+            $this->setLog('上传连接已断开，改投设备当前连接:' . $uid, 'msg');
+        }
+        return $uid;
+    }
+
+    private function isConnectionOpen($connection): bool
+    {
+        try {
+            $established = defined(TcpConnection::class . '::STATUS_ESTABLISHED')
+                ? TcpConnection::STATUS_ESTABLISHED
+                : 2;
+            return (int)$connection->getStatus() === (int)$established;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    private function liveDeviceUid(): string
+    {
+        $deviceId = (string)($this->payload['deviceId'] ?? '');
+        if ($deviceId === '') {
+            return '';
+        }
+
+        try {
+            // 设备可能重连到别的 worker，本地 devices 缓存会留着旧 uid，
+            // 以 Redis 绑定为准，取不到再退回本地
+            $uid = (string)($this->service->getRepository()->getDeviceUid($deviceId) ?? '');
+            if ($uid !== '') {
+                return $uid;
+            }
+
+            $worker = $this->service->getWorker();
+            return (string)($worker->devices[$deviceId] ?? '');
+        } catch (\Throwable $e) {
+            $this->setLog('解析设备连接失败:' . $e->getMessage(), 'error');
+        }
+
+        return '';
     }
 
     private function intentRecognition(array &$payload)

@@ -429,6 +429,18 @@
 					}
 				},
 				{
+					"path": "pages/customer_leads/collected_contacts",
+					"style": {
+						"navigationBarTitleText": "采集号码",
+						"navigationStyle": "custom",
+						"disableScroll": true,
+						"enablePullDownRefresh": false
+					},
+					"meta": {
+						"auth": true
+					}
+				},
+				{
 					"path": "pages/operate_case_detail/operate_case_detail",
 					"style": {
 						"navigationBarTitleText": "运营案例详情",
@@ -856,6 +868,24 @@
 						"navigationBarTitleText": "",
 						"disableScroll": true,
 						"navigationStyle": "custom"
+					},
+					"meta": {
+						"auth": true
+					}
+				},
+				{
+					"path": "pages/custom_mix_templates/custom_mix_templates",
+					"style": {
+						"navigationBarTitleText": "自定义新闻体"
+					},
+					"meta": {
+						"auth": true
+					}
+				},
+				{
+					"path": "pages/custom_mix_create/custom_mix_create",
+					"style": {
+						"navigationBarTitleText": "用模板出片"
 					},
 					"meta": {
 						"auth": true

@@ -191,6 +191,7 @@
                         v-if="activeTab === PageTabEnum.MATERIALS"
                         :square-picker-visible="showSquarePicker"
                         :public-copy-picker-visible="showPublicCopyPicker"
+                        :persona-id="personId"
                         :state="materialsTabState"
                         :actions="materialsTabActions" />
 
@@ -303,6 +304,8 @@
             :form="editingCopy"
             :library-type="copyTab"
             :driver-type="currentDriverType"
+            :persona-id="personId"
+            :material-use-mode="detail.material_use_mode"
             @confirm="handleSubmitCopy" />
         <copy-import-popup
             v-model="showCopyImport"
@@ -1041,6 +1044,8 @@ const {
     handleToggleCopyBatch,
     handleToggleCopySelected,
     handleToggleSelectAllCopy,
+    handleSetCopySelection,
+    handleMoveCopies,
     handleCancelCopyBatch,
     handleConfirmCopyBatchDelete,
     showCopyImport,
@@ -1300,9 +1305,12 @@ const materialsTabActions = {
     toggleCopyBatch: handleToggleCopyBatch,
     toggleCopySelected: handleToggleCopySelected,
     toggleSelectAllCopy: handleToggleSelectAllCopy,
+    setCopySelection: handleSetCopySelection,
+    moveCopies: (groupId: number, ids?: number[]) => handleMoveCopies(groupId, ids),
     cancelCopyBatch: handleCancelCopyBatch,
     confirmCopyBatchDelete: handleConfirmCopyBatchDelete,
     cleanCopy: handleCleanCopy,
+    reloadCopies: queryCopyList,
 };
 
 const devicesTabState = computed(() => ({

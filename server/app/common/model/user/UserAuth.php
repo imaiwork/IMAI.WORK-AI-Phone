@@ -17,6 +17,15 @@ class UserAuth extends BaseModel
     /** 退役(被顶掉的历史)授权行的 openid 标记 */
     const RETIRED_FLAG = '_retired_';
 
+    /** 旧解绑逻辑留下的「28 位 openid_用户ID_时间戳」 */
+    private const LEGACY_RETIRED_PATTERN = '^.{28}_[0-9]+_[0-9]{10}$';
+
+    public static function isRetiredOpenid(string $openid): bool
+    {
+        return str_contains($openid, self::RETIRED_FLAG)
+            || preg_match('/' . self::LEGACY_RETIRED_PATTERN . '/', $openid) === 1;
+    }
+
 
     /**
      * @notes 排除退役脏数据的授权查询

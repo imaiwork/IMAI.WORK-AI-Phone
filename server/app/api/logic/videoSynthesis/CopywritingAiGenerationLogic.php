@@ -1764,6 +1764,7 @@ class CopywritingAiGenerationLogic extends CopywritingImitationLogic
             $copywritingSource = AiPersonaSynthesisConfig::COPYWRITING_SOURCE_LIBRARY;
             $libraryId = 0;
             $copywritingMusicGroupId = 0;
+            $copywritingMaterialGroupIds = [];
             $publishTopic = '';
             $pairedPublish = [];
 
@@ -1771,6 +1772,10 @@ class CopywritingAiGenerationLogic extends CopywritingImitationLogic
                 if (!empty($library)) {
                     $libraryId = (int)$library['id'];
                     $copywritingMusicGroupId = max(0, (int)($library['music_group_id'] ?? 0));
+                    $copywritingMaterialGroupIds = CopywritingLibraryLogic::parseMaterialGroupIds(
+                        $library['material_group_ids'] ?? '',
+                        (int)($library['material_group_id'] ?? 0)
+                    );
                     $taskTitle = (string)($library['title'] ?? '');
                     $taskMsg = (string)($library['content'] ?? '');
                     if ($shanjianType === 4) {
@@ -1817,7 +1822,8 @@ class CopywritingAiGenerationLogic extends CopywritingImitationLogic
                     $execTime,
                     $publishTopic,
                     $pairedPublish,
-                    $copywritingMusicGroupId
+                    $copywritingMusicGroupId,
+                    $copywritingMaterialGroupIds
                 );
                 if ($result) {
                     $createdTasks[] = $result;
@@ -1938,19 +1944,19 @@ class CopywritingAiGenerationLogic extends CopywritingImitationLogic
         }
 
 
-        $titleResult = AutoDeviceSettingLogic::copywriting([
-            'sn' => 8,
-            'number' => 1,
-            'length' => 10,
-            'keywords' => $taskMsg ?: ($cozeParams['keywords'] ?? ''),
-            'voice' => $voice,
-            'hook' => '',
-        ], $userId, 6);
-        Log::channel('ipVideoSynthesis')->write('纯AI文案生成标题结果：' . json_encode($titleResult, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
-        $taskTitle = $titleResult['content'][0] ?? 'AI自动生成视频';
-
         if ($shanjianType == 4) {
             $taskTitle = $taskMsg;
+        } else {
+            $titleResult = AutoDeviceSettingLogic::copywriting([
+                'sn' => 8,
+                'number' => 1,
+                'length' => 10,
+                'keywords' => $taskMsg ?: ($cozeParams['keywords'] ?? ''),
+                'voice' => $voice,
+                'hook' => '',
+            ], $userId, 6);
+            Log::channel('ipVideoSynthesis')->write('纯AI文案生成标题结果：' . json_encode($titleResult, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            $taskTitle = $titleResult['content'][0] ?? 'AI自动生成视频';
         }
 
         return [

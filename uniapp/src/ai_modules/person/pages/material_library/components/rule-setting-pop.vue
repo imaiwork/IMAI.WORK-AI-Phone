@@ -600,6 +600,67 @@
                                                 <text class="block rule-note-text">{{ currentCopyLibRuleNote }}</text>
                                             </view>
                                         </view>
+
+                                        <view class="mt-[20rpx]">
+                                            <view class="rule-seg">
+                                                <view
+                                                    v-for="key in visibleTypeKeys"
+                                                    :key="`copy-group-tab-${key}`"
+                                                    class="rule-seg-btn"
+                                                    :class="{ sel: activeCopyGroupTab === key }"
+                                                    @click="activeCopyGroupTab = key">
+                                                    <text>{{ TYPE_CONFIG_LABELS[key] }}</text>
+                                                </view>
+                                            </view>
+                                            <view class="rule-sec-hd rule-slider-hd mt-[16rpx]" style="align-items: center">
+                                                <view class="rule-sec-title"><text>指定文案分组</text></view>
+                                                <u-switch
+                                                    :model-value="innerState.typeConfig[activeCopyGroupTab].copywritingGroupEnabled"
+                                                    size="36"
+                                                    active-color="#2F73F6"
+                                                    inactive-color="#E5E7EB"
+                                                    @update:model-value="toggleCopywritingGroup(activeCopyGroupTab, $event)"></u-switch>
+                                            </view>
+                                            <text class="block rule-note-extra mt-[10rpx]">
+                                                开启后该生成类型只从勾选的文案分组里取 1 条文案，可以多选。这些分组里都没有可用文案时改用 AI 生成
+                                            </text>
+                                            <view
+                                                v-if="innerState.typeConfig[activeCopyGroupTab].copywritingGroupEnabled"
+                                                class="mt-[12rpx]">
+                                                <view
+                                                    class="rule-multi-picker"
+                                                    @click="openCopywritingGroupPicker(activeCopyGroupTab)">
+                                                    <view
+                                                        v-if="innerState.typeConfig[activeCopyGroupTab].copywritingGroupIds.length"
+                                                        class="rule-multi-picker-tags">
+                                                        <view
+                                                            v-for="id in innerState.typeConfig[activeCopyGroupTab].copywritingGroupIds"
+                                                            :key="`type-copy-group-chip-${activeCopyGroupTab}-${id}`"
+                                                            class="rule-multi-picker-tag">
+                                                            <text class="rule-multi-picker-tag-text">
+                                                                {{ copywritingGroupName(id) }}
+                                                            </text>
+                                                            <view
+                                                                class="rule-multi-picker-tag-close"
+                                                                @click.stop="removeCopywritingGroup(activeCopyGroupTab, id)">
+                                                                <u-icon name="close" color="#2F73F6" size="16"></u-icon>
+                                                            </view>
+                                                        </view>
+                                                    </view>
+                                                    <text v-else class="rule-multi-picker-ph">请选择文案分组</text>
+                                                    <u-icon
+                                                        class="rule-multi-picker-arrow"
+                                                        name="arrow-down"
+                                                        color="#C9CDD4"
+                                                        size="20"></u-icon>
+                                                </view>
+                                                <text
+                                                    v-if="!copywritingGroupsOf(activeCopyGroupTab).length"
+                                                    class="block mt-[10rpx] text-[22rpx] text-[#C0C4CC]">
+                                                    还没有这个类型的文案分组，可在人设详情的文案库里新建
+                                                </text>
+                                            </view>
+                                        </view>
                                     </view>
                                 </view>
 
@@ -748,6 +809,43 @@
         </template>
     </popup-bottom>
 
+    <popup-bottom
+        v-model="showTypeCopywritingGroupPicker"
+        title="选择文案分组"
+        height="60%"
+        :z-index="5003"
+        :mask-close-able="true">
+        <template #content>
+            <view class="h-full flex flex-col">
+                <scroll-view scroll-y class="grow min-h-0">
+                    <view class="px-[32rpx] pb-[24rpx] flex flex-col gap-[12rpx]">
+                        <view
+                            v-for="item in copywritingGroupsOf(copywritingPickKey)"
+                            :key="`type-copy-group-option-${item.id}`"
+                            class="rule-picker-option"
+                            :class="{ sel: innerState.typeConfig[copywritingPickKey].copywritingGroupIds.includes(item.id) }"
+                            @click="toggleCopywritingGroupId(copywritingPickKey, item.id)">
+                            <text class="rule-picker-option-text">{{ item.name }}</text>
+                            <u-icon
+                                v-if="innerState.typeConfig[copywritingPickKey].copywritingGroupIds.includes(item.id)"
+                                name="checkmark"
+                                color="#2F73F6"
+                                size="26"></u-icon>
+                        </view>
+                        <text
+                            v-if="!copywritingGroupsOf(copywritingPickKey).length"
+                            class="text-center text-[24rpx] text-[#9CA3AF] py-[40rpx]">
+                            还没有这个类型的文案分组，可在人设详情的文案库里新建
+                        </text>
+                    </view>
+                </scroll-view>
+                <view class="px-[32rpx] pb-[40rpx] pt-[16rpx]">
+                    <view class="rule-sheet-done" @click="showTypeCopywritingGroupPicker = false">完成</view>
+                </view>
+            </view>
+        </template>
+    </popup-bottom>
+
     <system-music-sheet
         v-model="showSystemMusic"
         :selected-id="innerState.typeConfig[editingTypeKey].systemMusicId"
@@ -757,7 +855,7 @@
 </template>
 
 <script setup lang="ts">
-import { addAiSynthesisRule, updateAiSynthesisRule, getAiSynthesisRuleDetail, getAvatarList } from "@/api/person";
+import { addAiSynthesisRule, updateAiSynthesisRule, getAiSynthesisRuleDetail, getAvatarList, getCopywritingGroupList } from "@/api/person";
 import SystemMusicSheet from "@/components/system-music-sheet/system-music-sheet.vue";
 import { getSystemMusicGroups } from "@/api/digital_human";
 import { getSquareBrowse } from "@/api/square";
@@ -873,6 +971,10 @@ interface TypeMusicState {
     materialGroupEnabled: boolean;
     /** 所选素材分组 ID（剪辑原片库的 ai_persona_material_group.id） */
     materialGroupIds: number[];
+    /** 指定文案分组开关。关闭时用该类型全部文案，已选分组仍保留 */
+    copywritingGroupEnabled: boolean;
+    /** 指定文案分组，可多选。空列表 = 还没选 */
+    copywritingGroupIds: number[];
 }
 const createDefaultTypeMusic = (): TypeMusicState => ({
     videoCount: 0,
@@ -886,6 +988,8 @@ const createDefaultTypeMusic = (): TypeMusicState => ({
     singleShot: false,
     materialGroupEnabled: false,
     materialGroupIds: [],
+    copywritingGroupEnabled: false,
+    copywritingGroupIds: [],
 });
 const createDefaultTypeConfig = (): Record<TypeConfigKey, TypeMusicState> => ({
     "1": createDefaultTypeMusic(),
@@ -1235,6 +1339,68 @@ const materialGroups = ref<{ id: number; name: string }[]>([]);
 const showMaterialGroupConfig = computed(
     () => publishMode.value === 1 && innerState.workMode === WorkModeEnum.Ai
 );
+const copywritingGroups = ref<{ id: number; name: string; driver_type: number }[]>([]);
+const driverTypeByConfigKey = (key: TypeConfigKey | string | number): number => {
+    const normalized = String(key);
+    if (normalized === "4") return 1;
+    if (normalized === "3") return 3;
+    return 2;
+};
+const copywritingGroupsOf = (key: TypeConfigKey): { id: number; name: string; driver_type: number }[] =>
+    copywritingGroups.value.filter((item) => item.driver_type === driverTypeByConfigKey(key));
+const showTypeCopywritingGroupPicker = ref(false);
+const copywritingGroupsLoaded = ref(false);
+const copywritingPickKey = ref<TypeConfigKey>("1");
+const activeCopyGroupTab = ref<TypeConfigKey>("1");
+const toggleCopywritingGroup = (key: TypeConfigKey, val: boolean | string | number): void => {
+    const next = Boolean(val);
+    if (next && !copywritingGroups.value.some((item) => item.driver_type === driverTypeByConfigKey(key))) {
+        uni.showToast({ title: "当前类型还没有文案分组，不可开启", icon: "none" });
+        return;
+    }
+    innerState.typeConfig[key].copywritingGroupEnabled = next;
+};
+const openCopywritingGroupPicker = (key: TypeConfigKey): void => {
+    copywritingPickKey.value = key;
+    showTypeCopywritingGroupPicker.value = true;
+};
+const copywritingGroupName = (id: number): string =>
+    copywritingGroups.value.find((item) => item.id === id)?.name || "已选分组";
+const removeCopywritingGroup = (key: TypeConfigKey, id: number): void => {
+    const cfg = innerState.typeConfig[key];
+    cfg.copywritingGroupIds = cfg.copywritingGroupIds.filter((item) => item !== id);
+};
+const toggleCopywritingGroupId = (key: TypeConfigKey, id: number): void => {
+    if (id <= 0) return;
+    const cfg = innerState.typeConfig[key];
+    cfg.copywritingGroupIds = cfg.copywritingGroupIds.includes(id)
+        ? cfg.copywritingGroupIds.filter((item) => item !== id)
+        : cfg.copywritingGroupIds.concat(id);
+    if (cfg.copywritingGroupIds.length > 0) cfg.copywritingGroupEnabled = true;
+};
+const loadCopywritingGroups = async (): Promise<void> => {
+    copywritingGroupsLoaded.value = false;
+    if (!props.personId) {
+        copywritingGroups.value = [];
+        return;
+    }
+    try {
+        const res: any = await getCopywritingGroupList({
+            persona_id: props.personId,
+            page_no: 1,
+            page_size: 100,
+        });
+        const list = Array.isArray(res?.lists) ? res.lists : [];
+        copywritingGroups.value = list.map((item: any) => ({
+            id: Number(item.id) || 0,
+            name: String(item.name || ""),
+            driver_type: Number(item.driver_type) || 0,
+        }));
+        copywritingGroupsLoaded.value = true;
+    } catch {
+        copywritingGroups.value = [];
+    }
+};
 /** 开启前先确认有分组；无分组时保持关闭并提示 */
 const toggleTypeMaterialGroup = (val: boolean | string | number): void => {
     const next = Boolean(val);
@@ -1385,6 +1551,7 @@ const visibleTypeKeys = computed<TypeConfigKey[]>(() => {
 const activeTypeTab = ref<TypeConfigKey>("1");
 watch(visibleTypeKeys, (keys) => {
     if (!keys.includes(activeTypeTab.value)) activeTypeTab.value = keys[0];
+    if (!keys.includes(activeCopyGroupTab.value)) activeCopyGroupTab.value = keys[0];
 });
 
 const currentTypeConfig = computed<TypeMusicState>(() => innerState.typeConfig[activeTypeTab.value]);
@@ -1440,6 +1607,9 @@ const buildTypeConfigPayload = (): Record<string, Record<string, unknown>> => {
             // 指定素材分组：每个类型独立；关闭时保留已选 ID，便于再次开启
             material_group_enabled: cfg.materialGroupEnabled ? 1 : 0,
             material_group_ids: cfg.materialGroupIds,
+            copywriting_group_enabled: cfg.copywritingGroupEnabled ? 1 : 0,
+            copywriting_group_ids: cfg.copywritingGroupIds,
+            copywriting_group_id: cfg.copywritingGroupIds[0] || 0,
         };
     });
     return payload;
@@ -1710,6 +1880,19 @@ const validateParams = (): boolean => {
                 return false;
             }
         }
+        if (innerState.copySource === COPY_LIB_VALUE) {
+            const emptyCopyGroupType = visibleTypeKeys.value.find((key) => {
+                const cfg = innerState.typeConfig[key];
+                return cfg.copywritingGroupEnabled && cfg.copywritingGroupIds.length === 0;
+            });
+            if (emptyCopyGroupType) {
+                uni.showToast({
+                    title: `「${TYPE_CONFIG_LABELS[emptyCopyGroupType]}」请至少选择一个文案分组`,
+                    icon: "none",
+                });
+                return false;
+            }
+        }
         const emptyType = findEmptyCustomType(activeSynthApiTypes.value, innerState.templateConfig);
         if (emptyType != null) {
             uni.showToast({
@@ -1882,6 +2065,7 @@ const getDetail = async (): Promise<void> => {
         Number(res.daily_video_count) || 0,
         ((res.generation_types as number[]) || []).map((n) => Number(n)),
     );
+    await loadCopywritingGroups();
     const nextTypeConfig = createDefaultTypeConfig();
     TYPE_CONFIG_KEYS.forEach((key) => {
         const target = nextTypeConfig[key];
@@ -1900,6 +2084,24 @@ const getDetail = async (): Promise<void> => {
             target.materialGroupIds = Array.isArray(cfg.material_group_ids)
                 ? cfg.material_group_ids.map((id: any) => Number(id)).filter((id: number) => id > 0)
                 : [];
+            const rawCopyIds = Array.isArray(cfg.copywriting_group_ids)
+                ? cfg.copywriting_group_ids.map((id: any) => Number(id)).filter((id: number) => id > 0)
+                : [];
+            const legacyCopyId = Number(cfg.copywriting_group_id ?? 0) || 0;
+            target.copywritingGroupIds = rawCopyIds.length ? rawCopyIds : legacyCopyId > 0 ? [legacyCopyId] : [];
+            target.copywritingGroupEnabled =
+                Number(cfg.copywriting_group_enabled ?? (target.copywritingGroupIds.length > 0 ? 1 : 0)) === 1;
+            if (copywritingGroupsLoaded.value && target.copywritingGroupIds.length > 0) {
+                const allowed = new Set(
+                    copywritingGroups.value
+                        .filter((group) => group.driver_type === driverTypeByConfigKey(key as TypeConfigKey))
+                        .map((group) => group.id),
+                );
+                target.copywritingGroupIds = target.copywritingGroupIds.filter((id) => allowed.has(id));
+                if (target.copywritingGroupEnabled && target.copywritingGroupIds.length === 0) {
+                    target.copywritingGroupEnabled = false;
+                }
+            }
             return;
         }
         // 老数据 / 老接口：三类音乐与语速都继承顶层配置，条数按「先均分余数补前」分配
@@ -2699,6 +2901,10 @@ defineExpose({
 .rule-multi-picker-ph {
     font-size: 26rpx;
     color: #c0c4cc;
+}
+
+.rule-multi-picker-val {
+    color: #202937;
 }
 
 .rule-multi-picker-arrow {

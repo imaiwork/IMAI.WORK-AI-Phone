@@ -2733,6 +2733,8 @@ class ShanjianVideoSettingLogic extends ApiLogic
                 $mergedArray = array_merge($extra, $extraData);
                 $mergedArray['ai_clip_enabled'] = $aiClipEnabled;
                 $mergedArray['engine_type'] = self::ENGINE_TYPE_CHANJING;
+                $mergedArray['width'] = $humanTask->width;
+                $mergedArray['height'] = $humanTask->height;
                 $mergedArray['waiting_engine'] = 'chanjing';
                 $mergedArray['human_video_task_id'] = (int)$humanTask->id;
                 $mergedArray['billing_team_id'] = $extra['billing_team_id'];

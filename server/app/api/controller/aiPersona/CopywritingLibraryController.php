@@ -73,6 +73,20 @@ class CopywritingLibraryController extends BaseApiController
         }
     }
 
+    public function batchMove()
+    {
+        try {
+            $params = (new CopywritingLibraryValidate())->post()->goCheck('batchMove');
+            $result = CopywritingLibraryLogic::batchMoveGroup($params);
+            if ($result) {
+                return $this->success('已移动', CopywritingLibraryLogic::getReturnData());
+            }
+            return $this->fail(CopywritingLibraryLogic::getError());
+        } catch (HttpResponseException $e) {
+            return $this->fail($e->getResponse()->getData()['msg'] ?? '');
+        }
+    }
+
     public function delete()
     {
         try {

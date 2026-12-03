@@ -170,6 +170,93 @@
                                 人设合成规则里已选音乐分组时以人设为准，未选时才用这里的背景音乐。
                             </text>
                         </view>
+
+                        <view v-if="!isPublish" class="copy-field">
+                            <view class="copy-label-row">
+                                <text class="copy-label">素材分组</text>
+                            </view>
+                            <view class="copy-select" @click="showMaterialGroups = !showMaterialGroups">
+                                <text class="flex-1 min-w-0 truncate">{{ selectedMaterialGroupLabel }}</text>
+                                <u-icon
+                                    :name="showMaterialGroups ? 'arrow-up' : 'arrow-down'"
+                                    color="#647184"
+                                    size="24"></u-icon>
+                            </view>
+                            <view v-if="showMaterialGroups" class="copy-options">
+                                <view
+                                    class="copy-option"
+                                    :class="{ 'copy-option--on': !localForm.material_group_ids.length }"
+                                    @click="handlePickMaterialGroup(0)">
+                                    <text class="flex-1 min-w-0">不绑定</text>
+                                    <u-icon
+                                        v-if="!localForm.material_group_ids.length"
+                                        name="checkmark"
+                                        color="#0065FB"
+                                        size="26"></u-icon>
+                                </view>
+                                <view
+                                    v-for="group in materialGroups"
+                                    :key="group.id"
+                                    class="copy-option"
+                                    :class="{ 'copy-option--on': localForm.material_group_ids.includes(group.id) }"
+                                    @click="handlePickMaterialGroup(group.id)">
+                                    <text class="flex-1 min-w-0">{{ group.name }}</text>
+                                    <u-icon
+                                        v-if="localForm.material_group_ids.includes(group.id)"
+                                        name="checkmark"
+                                        color="#0065FB"
+                                        size="26"></u-icon>
+                                </view>
+                            </view>
+                            <text v-if="foreignMaterialName" class="copy-hint">
+                                这条文案绑过「{{ foreignMaterialName }}」，属于另一种素材模式。现在是{{ currentMaterialModeLabel }}，合成按当前模式取素材，这一条不会因此失败，也不会用那一组。保存后这个绑定会清掉；先关掉、再切回原来的模式，绑定还在。
+                            </text>
+                            <text v-else class="copy-hint">
+                                视频剪辑里该类型已指定素材分组时以那里为准，未指定时才用这里勾选的分组，可以多选。
+                            </text>
+                        </view>
+
+                        <view v-if="!isPublish" class="copy-field">
+                            <view class="copy-label-row">
+                                <text class="copy-label">文案分组</text>
+                            </view>
+                            <view class="copy-select" @click="showCopyGroups = !showCopyGroups">
+                                <text class="flex-1 min-w-0">{{ selectedCopyGroupLabel }}</text>
+                                <u-icon
+                                    :name="showCopyGroups ? 'arrow-up' : 'arrow-down'"
+                                    color="#647184"
+                                    size="24"></u-icon>
+                            </view>
+                            <view v-if="showCopyGroups" class="copy-options">
+                                <view
+                                    class="copy-option"
+                                    :class="{ 'copy-option--on': !localForm.copy_group_id }"
+                                    @click="handlePickCopyGroup(0)">
+                                    <text class="flex-1 min-w-0">不归组</text>
+                                    <u-icon
+                                        v-if="!localForm.copy_group_id"
+                                        name="checkmark"
+                                        color="#0065FB"
+                                        size="26"></u-icon>
+                                </view>
+                                <view
+                                    v-for="group in copyGroups"
+                                    :key="group.id"
+                                    class="copy-option"
+                                    :class="{ 'copy-option--on': localForm.copy_group_id === group.id }"
+                                    @click="handlePickCopyGroup(group.id)">
+                                    <text class="flex-1 min-w-0">{{ group.name }}</text>
+                                    <u-icon
+                                        v-if="localForm.copy_group_id === group.id"
+                                        name="checkmark"
+                                        color="#0065FB"
+                                        size="26"></u-icon>
+                                </view>
+                            </view>
+                            <text class="copy-hint">
+                                合成规则指定了文案分组时，只用那一组。不指定时，归组和不归组的文案都会用到。
+                            </text>
+                        </view>
                     </scroll-view>
                 </view>
                 <view class="copy-footer">
@@ -183,6 +270,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from "vue";
 import { getSystemMusicGroups } from "@/api/digital_human";
+import { getCopywritingGroupList, getMaterialGroupList } from "@/api/person";
+import { MaterialUseModeApiEnum } from "@/ai_modules/person/enums";
 import {
     COPY_PUBLISH_CONTENT_LIMIT,
     COPY_TITLE_LIMIT,
@@ -205,6 +294,8 @@ const props = defineProps<{
     form: CopyFormData | null;
     libraryType: number;
     driverType: number;
+    personaId?: string | number;
+    materialUseMode?: number;
 }>();
 
 const emit = defineEmits<{
@@ -221,6 +312,9 @@ const localForm = reactive<CopyFormData>({
     publish_content: "",
     publish_topic: "",
     music_group_id: 0,
+    material_group_id: 0,
+    material_group_ids: [] as number[],
+    copy_group_id: 0,
 });
 
 const show = computed({
@@ -246,6 +340,13 @@ const fieldHint = computed(() => {
 
 const musicGroups = ref<MusicGroupOption[]>([]);
 const showMusicGroups = ref(false);
+const materialGroups = ref<{ id: number; name: string }[]>([]);
+const copyGroups = ref<{ id: number; name: string }[]>([]);
+const showMaterialGroups = ref(false);
+const showCopyGroups = ref(false);
+const openedMaterialItems = ref<{ id: number; name: string }[]>([]);
+const materialGroupTouched = ref(false);
+const materialGroupsLoaded = ref(false);
 
 // 全部分组（含暂无曲目的空分组）：空分组也允许绑定，等曲目补进来自然生效
 const queryMusicGroups = async (): Promise<void> => {
@@ -284,10 +385,122 @@ const handlePickMusicGroup = (groupId: number): void => {
     showMusicGroups.value = false;
 };
 
+const queryBoundGroups = async (): Promise<void> => {
+    const personaId = props.personaId;
+    if (!personaId) {
+        materialGroups.value = [];
+        copyGroups.value = [];
+        return;
+    }
+    const keepOriginal = Number(props.materialUseMode) === MaterialUseModeApiEnum.ORIGINAL ? 1 : 0;
+    let materialLoaded = false;
+    let copyLoaded = false;
+    try {
+        const res: any = await getMaterialGroupList({
+            persona_id: personaId,
+            keep_original: keepOriginal,
+            page_no: 1,
+            page_size: 100,
+        });
+        const list = Array.isArray(res?.lists) ? res.lists : [];
+        materialGroups.value = list.map((group: any) => ({
+            id: Number(group.id) || 0,
+            name: String(group.name || ""),
+        }));
+        materialLoaded = true;
+    } catch {
+        materialGroups.value = [];
+    }
+    materialGroupsLoaded.value = materialLoaded;
+    try {
+        const res: any = await getCopywritingGroupList({
+            persona_id: personaId,
+            driver_type: props.driverType,
+            page_no: 1,
+            page_size: 100,
+        });
+        const list = Array.isArray(res?.lists) ? res.lists : [];
+        copyGroups.value = list.map((group: any) => ({
+            id: Number(group.id) || 0,
+            name: String(group.name || ""),
+        }));
+        copyLoaded = true;
+    } catch {
+        copyGroups.value = [];
+    }
+    if (materialLoaded && !materialGroupTouched.value) {
+        const openedIds = openedMaterialItems.value.map((item) => item.id);
+        localForm.material_group_ids = openedIds.filter((id) =>
+            materialGroups.value.some((group) => group.id === id),
+        );
+    } else if (materialLoaded) {
+        localForm.material_group_ids = localForm.material_group_ids.filter((id) =>
+            materialGroups.value.some((group) => group.id === id),
+        );
+    }
+    if (
+        copyLoaded &&
+        localForm.copy_group_id > 0 &&
+        !copyGroups.value.some((group) => group.id === localForm.copy_group_id)
+    ) {
+        localForm.copy_group_id = 0;
+    }
+};
+
+const selectedMaterialGroupLabel = computed(() => {
+    const names = localForm.material_group_ids
+        .map((id) => materialGroups.value.find((group) => group.id === id)?.name || "")
+        .filter((name) => name !== "");
+    return names.length ? names.join("、") : "不绑定";
+});
+
+const currentMaterialModeLabel = computed(() =>
+    Number(props.materialUseMode) === MaterialUseModeApiEnum.ORIGINAL ? "原图" : "自动适配",
+);
+
+const foreignMaterialName = computed(() => {
+    if (!materialGroupsLoaded.value) return "";
+    const missing = openedMaterialItems.value.filter(
+        (item) => item.id > 0 && !materialGroups.value.some((group) => group.id === item.id),
+    );
+    if (!missing.length) return "";
+    return missing.map((item) => item.name).filter((name) => name !== "").join("、") || "原分组";
+});
+
+const selectedCopyGroupLabel = computed(() => {
+    if (!localForm.copy_group_id) return "不归组";
+    const hit = copyGroups.value.find((group) => group.id === localForm.copy_group_id);
+    return hit ? hit.name : "不归组";
+});
+
+const handlePickMaterialGroup = (groupId: number): void => {
+    materialGroupTouched.value = true;
+    const id = Math.max(0, Number(groupId) || 0);
+    if (id <= 0) {
+        localForm.material_group_ids = [];
+        return;
+    }
+    const ids = localForm.material_group_ids.slice();
+    const index = ids.indexOf(id);
+    if (index >= 0) {
+        ids.splice(index, 1);
+    } else {
+        ids.push(id);
+    }
+    localForm.material_group_ids = ids;
+};
+
+const handlePickCopyGroup = (groupId: number): void => {
+    localForm.copy_group_id = Math.max(0, Number(groupId) || 0);
+    showCopyGroups.value = false;
+};
+
 watch(
     () => props.modelValue,
     (visible) => {
         showMusicGroups.value = false;
+        showMaterialGroups.value = false;
+        showCopyGroups.value = false;
         if (!visible) return;
         localForm.id = props.form?.id;
         localForm.title = props.form?.title ?? "";
@@ -297,9 +510,32 @@ watch(
         localForm.publish_content = props.form?.publish_content ?? "";
         localForm.publish_topic = props.form?.publish_topic ?? "";
         localForm.music_group_id = Number(props.form?.music_group_id) || 0;
-        if (!isPublish.value) queryMusicGroups();
+        localForm.material_group_ids = Array.isArray(props.form?.material_group_ids)
+            ? props.form.material_group_ids.map((id) => Number(id) || 0).filter((id) => id > 0)
+            : [];
+        localForm.material_group_id = localForm.material_group_ids[0] || 0;
+        localForm.copy_group_id = Number(props.form?.copy_group_id) || 0;
+        const opened = Array.isArray(props.form?.material_group_items) ? props.form.material_group_items : [];
+        openedMaterialItems.value = opened.length
+            ? opened
+                  .map((item) => ({ id: Number(item.id) || 0, name: String(item.name || "") }))
+                  .filter((item) => item.id > 0)
+            : localForm.material_group_ids.map((id) => ({ id, name: "" }));
+        materialGroupTouched.value = false;
+        if (!isPublish.value) {
+            queryMusicGroups();
+            queryBoundGroups();
+        }
     },
     { immediate: true },
+);
+
+watch(
+    () => props.materialUseMode,
+    () => {
+        if (!props.modelValue || isPublish.value) return;
+        queryBoundGroups();
+    },
 );
 
 const handleConfirm = (): void => {
@@ -326,6 +562,9 @@ const handleConfirm = (): void => {
         publish_content: isPublish.value ? "" : localForm.publish_content.trim(),
         publish_topic: isPublish.value ? "" : localForm.publish_topic.trim(),
         music_group_id: isPublish.value ? 0 : Math.max(0, Number(localForm.music_group_id) || 0),
+        material_group_id: isPublish.value ? 0 : localForm.material_group_ids[0] || 0,
+        material_group_ids: isPublish.value ? [] : localForm.material_group_ids.slice(),
+        copy_group_id: isPublish.value ? 0 : Math.max(0, Number(localForm.copy_group_id) || 0),
     });
 };
 </script>

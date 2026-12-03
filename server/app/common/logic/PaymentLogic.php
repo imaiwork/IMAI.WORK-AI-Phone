@@ -189,6 +189,9 @@ class PaymentLogic extends BaseLogic
                     break;
             }
 
+            if ((int)$order['user_id'] !== (int)($params['user_id'] ?? 0)) {
+                throw new \Exception('订单不存在');
+            }
             if ($order['pay_status'] == PayEnum::ISPAID) {
                 throw new \Exception('订单已支付');
             }
@@ -211,7 +214,7 @@ class PaymentLogic extends BaseLogic
      * @author mjf
      * @date 2024/3/18 16:49
      */
-    public static function pay($payWay, $from, $order, $terminal, $redirectUrl)
+    public static function pay($payWay, $from, $order, $terminal, $redirectUrl, string $loginCode = '')
     {
         // 支付编号-仅为微信支付预置(同一商户号下不同客户端支付需使用唯一订单号)
         $paySn = $order['sn'];
@@ -238,7 +241,7 @@ class PaymentLogic extends BaseLogic
         $payService = null;
         switch ($payWay) {
             case PayEnum::WECHAT_PAY:
-                $payService            = (new WeChatPayService($terminal, $order['user_id'] ?? null));
+                $payService            = (new WeChatPayService($terminal, $order['user_id'] ?? null, $loginCode));
                 $order['pay_sn']       = $paySn;
                 $order['redirect_url'] = $redirectUrl;
                 $result                = $payService->pay($from, $order);

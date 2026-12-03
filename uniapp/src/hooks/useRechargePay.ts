@@ -39,7 +39,7 @@ const getVirtualPlatform = () => {
 }
 
 /**
- * 下单前确保当前小程序 appid 名下有 openid。
+ * 虚拟支付下单前确保当前小程序 appid 名下有 openid。
  * OEM 站注册的用户来主站买算力时，授权表里可能只有 OEM 小程序的 openid（两个 appid、
  * 两个 openid），或用手机号登录压根没授权过，直接下单会被微信判「appid和openid不匹配」。
  * 绑定失败不阻断支付：已绑他人等情况由后端下单时给明确提示。
@@ -83,6 +83,14 @@ export function useRechargePay() {
         isPaying.value = true
         uni.showLoading({ title: '创建订单中' })
         try {
+            let code: string | undefined
+            // #ifdef MP-WEIXIN
+            if (Number(payWay) === PayWayEnum.WECHAT) {
+                // 本次付款微信与平台登录手机号分离，不通过充值迁移账号绑定。
+                code = await getWxLoginCode()
+            }
+            // #endif
+
             const order = await createRechargeOrder({
                 type: 1,
                 package_id: pkg.id
@@ -93,11 +101,11 @@ export function useRechargePay() {
             }
 
             uni.showLoading({ title: '正在支付中' })
-            await ensureMnpOpenid()
             const prepay = await prePay({
                 order_id: orderId,
                 from: GIFT_PACKAGE_PAY_FROM,
-                pay_way: payWay
+                pay_way: payWay,
+                ...(code ? { code } : {})
             })
             const status = await pay.payment(
                 (prepay.pay_way ?? payWay) as PayWayEnum,

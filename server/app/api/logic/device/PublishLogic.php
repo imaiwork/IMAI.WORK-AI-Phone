@@ -17,6 +17,7 @@ use app\common\model\shanjian\ShanjianVideoSetting;
 use app\common\model\shanjian\ShanjianVideoTask;
 use app\common\model\sv\SvMatrixMediaSetting;
 use app\common\enum\DeviceEnum;
+use app\common\service\ManualTaskSwitchService;
 use Channel\Client as ChannelClient;
 
 /**
@@ -28,6 +29,30 @@ class PublishLogic extends SvBaseLogic
 {
 
     protected static $interval = 3600; //视频发布间隔时间（秒）
+
+    /**
+     * 手动发布视频号账号开关校验。
+     * sph_publish 关闭时,任何 type=1(视频号)的账号都不允许创建/编辑发布任务。
+     */
+    private static function assertSphPublishAllowed(array $params): void
+    {
+        if (ManualTaskSwitchService::isEnabled(ManualTaskSwitchService::SPH_PUBLISH)) {
+            return;
+        }
+        $accounts = $params['accounts'] ?? [];
+        if (is_string($accounts)) {
+            $accounts = json_decode($accounts, true) ?: [];
+        }
+        if (!is_array($accounts)) {
+            return;
+        }
+        foreach ($accounts as $a) {
+            if ((int)($a['type'] ?? 0) === DeviceEnum::ACCOUNT_TYPE_SPH) {
+                throw new \Exception(ManualTaskSwitchService::disabledMessage());
+            }
+        }
+    }
+
     /**
      * @desc 添加任务发布计划
      * @param array $params
@@ -40,6 +65,8 @@ class PublishLogic extends SvBaseLogic
         Db::startTrans();
         try {
             $params['user_id'] = self::$uid;
+
+            self::assertSphPublishAllowed($params);
 
             $is_overlap = $params['task_exec_type'] ?? 0;
             if ((int)$is_overlap === 1) {
@@ -152,6 +179,7 @@ class PublishLogic extends SvBaseLogic
                 self::setError('任务不存在');
                 return false;
             }
+            self::assertSphPublishAllowed($params);
             //查询任务明细是否存在
             $publishDetial = SvPublishSettingDetail::where('publish_id', $params['id'])->where('user_id', self::$uid)->findOrEmpty();
             if (!$publishDetial->isEmpty() && $publishDetial['status'] !== 0) {
@@ -1659,7 +1687,8 @@ class PublishLogic extends SvBaseLogic
                             'taskId' => $publish['task_id'],
                             'body' => $publish['material_subtitle'],
                             'tag' => $publish['material_tag'] ?? '',
-                            'material_id' => $publish['id']
+                            'material_id' => $publish['id'],
+                            'is_ai_label' => \app\common\model\sv\SvDevice::publishAiLabel((string)$publish['device_code']),
                         ),  JSON_UNESCAPED_UNICODE)
                     );
                     print_r($payload);

@@ -1,0 +1,8 @@
+{
+  "navigationBarTitleText": "用模板出片",
+  "usingComponents": {
+    "u-switch": "../../../../uni_modules/vk-uview-ui/components/u-switch/u-switch",
+    "file-upload": "../../../../components/file-upload/file-upload",
+    "custom-mix-preview": "../../components/custom-mix-preview"
+  }
+}

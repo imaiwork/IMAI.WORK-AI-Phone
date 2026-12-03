@@ -214,3 +214,11 @@ export const createSoraPrompt = (params: Record<string, any>) => {
 export const createMontageStoryboard = (params: Record<string, any>) => {
     return $request.post({ url: "/storyboard.StoryboardVideoSetting/add", params });
 };
+
+export const getCustomMixTemplates = () => {
+    return $request.get({ url: "/custom_mix.template/lists" });
+};
+
+export const createCustomMixVideo = (params: Record<string, any>) => {
+    return $request.post({ url: "/custom_mix.task/add", params });
+};

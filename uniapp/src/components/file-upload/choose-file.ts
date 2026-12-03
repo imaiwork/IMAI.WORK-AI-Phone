@@ -1,4 +1,4 @@
-import { ensurePrivacyAuthorized, isPrivacyError, privacyError, PRIVACY_TIP } from "@/utils/privacy";
+import { ensurePrivacyAuthorized, explainPrivacyFailure, isPrivacyError, privacyError } from "@/utils/privacy";
 
 const ERR_MSG_FAIL = "chooseFile:fail";
 interface BaseOptions {
@@ -44,7 +44,7 @@ const canChooseMedia = (): boolean => typeof (uni as any).chooseMedia === "funct
  */
 function rejectChoose(reject: (reason?: any) => void, res: any, errPrefix: string) {
     if (isPrivacyError(res)) {
-        uni.$u.toast(PRIVACY_TIP);
+        explainPrivacyFailure(res);
         reject(privacyError());
         return;
     }

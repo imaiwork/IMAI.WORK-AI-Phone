@@ -35,7 +35,8 @@ export const normalizeMemberLevelIds = (value: unknown) => {
 
 export const isUserOwnedAgent = (agent: any) => Number(agent?.source) === 1;
 
-export const shouldShowAgentAccessTag = (agent: any) => !isUserOwnedAgent(agent);
+export const shouldShowAgentAccessTag = (agent: any, userInfo?: any) =>
+    !isUserOwnedAgent(agent) && getAgentAccessStatus(agent, userInfo) === "member";
 
 export const isMemberOnlyAgent = (agent: any) => Number(agent?.permissions) === 1;
 
@@ -51,5 +52,4 @@ export const canUseAgent = (agent: any, userInfo: any) => {
 export const getAgentAccessStatus = (agent: any, userInfo: any): AgentAccessStatus =>
     canUseAgent(agent, userInfo) ? "free" : "member";
 
-export const getAgentAccessTagText = (agent: any, userInfo: any) =>
-    getAgentAccessStatus(agent, userInfo) === "free" ? "免费使用" : "仅会员可用";
+export const getAgentAccessTagText = () => "仅会员可用";

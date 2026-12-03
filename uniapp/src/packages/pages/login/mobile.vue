@@ -226,6 +226,12 @@ const {
 
 loginWay.value = LoginWayEnum.MOBILE;
 
+onLoad((query: any) => {
+    if (String(query?.scene) === String(MobileSceneEnum.PASSWORD)) {
+        formData.scene = MobileSceneEnum.PASSWORD;
+    }
+});
+
 enum MobileSceneEnum {
     CODE = 2,
     PASSWORD = 1,

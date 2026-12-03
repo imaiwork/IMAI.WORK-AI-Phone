@@ -110,6 +110,7 @@ export const useAppStore = defineStore("appStore", {
                 "wechat_circle_interact",
                 "sph_clue",
                 "sph_private_take",
+                "sph_publish",
                 "dy_search_friend_add",
             ];
             const result: Record<string, boolean> = {};

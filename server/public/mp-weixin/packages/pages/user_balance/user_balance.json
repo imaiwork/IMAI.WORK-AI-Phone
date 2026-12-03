@@ -1,0 +1,15 @@
+{
+  "navigationBarTitleText": "算力使用记录",
+  "navigationStyle": "custom",
+  "enablePullDownRefresh": false,
+  "disableScroll": true,
+  "usingComponents": {
+    "u-navbar": "../../../uni_modules/vk-uview-ui/components/u-navbar/u-navbar",
+    "u-icon": "../../../uni_modules/vk-uview-ui/components/u-icon/u-icon",
+    "empty": "../../../components/empty/empty",
+    "z-paging": "../../../node-modules/z-paging/components/z-paging/z-paging",
+    "cat-detail-popup": "./components/popups/cat-detail-popup",
+    "price-popup": "./components/popups/price-popup",
+    "record-skeleton": "./components/record-skeleton"
+  }
+}

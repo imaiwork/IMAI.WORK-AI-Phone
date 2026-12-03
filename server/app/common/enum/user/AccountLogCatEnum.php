@@ -166,6 +166,7 @@ class AccountLogCatEnum
             AccountLogEnum::TOKENS_DEC_VIDEO_CLIP,
             AccountLogEnum::TOKENS_DEC_MATERIAL_SLICE,
             AccountLogEnum::TOKENS_DEC_STORYBOARD_VIDEO,
+            AccountLogEnum::TOKENS_DEC_CUSTOM_MIX_VIDEO,
             AccountLogEnum::TOKENS_INC_SHANJIAN_TYPE1,
             AccountLogEnum::TOKENS_INC_SHANJIAN_TYPE2,
             AccountLogEnum::TOKENS_INC_SHANJIAN_TYPE3,

@@ -309,7 +309,7 @@ export function useCreateTask(formData: FormData, taskType: Ref<number>) {
         }
         if (!formData.accounts.length) {
             uni.$u.toast('请选择发布账号')
-            uni.$u.route({ url: '/ai_modules/device/pages/account_choose/account_choose' })
+            uni.$u.route({ url: '/ai_modules/device/pages/account_choose/account_choose?scene=1' })
             return
         }
 

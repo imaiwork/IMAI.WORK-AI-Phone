@@ -1,0 +1,14 @@
+{
+  "navigationStyle": "custom",
+  "disableScroll": true,
+  "usingComponents": {
+    "u-navbar": "../../../../uni_modules/vk-uview-ui/components/u-navbar/u-navbar",
+    "u-input": "../../../../uni_modules/vk-uview-ui/components/u-input/u-input",
+    "u-icon": "../../../../uni_modules/vk-uview-ui/components/u-icon/u-icon",
+    "confirm-dialog": "../../../../components/confirm-dialog/confirm-dialog",
+    "steps": "../../components/steps/steps",
+    "base-setting": "../../components/base-setting/base-setting",
+    "task-conflict-dialog": "../../components/task-conflict-dialog/task-conflict-dialog",
+    "choose-agent": "../../components/choose-agent/choose-agent"
+  }
+}

@@ -240,6 +240,31 @@ class SynthesisConfig extends BaseModel
         return AiPersonaSynthesisConfig::resolveTypeMaterialGroupIdsForDisplay($config, $type);
     }
 
+    public static function resolveTypeCopywritingGroupIds($config, int $type): array
+    {
+        return AiPersonaSynthesisConfig::resolveTypeCopywritingGroupIds($config, $type);
+    }
+
+    public static function resolveTypeCopywritingGroupIdsForDisplay($config, int $type): array
+    {
+        return AiPersonaSynthesisConfig::resolveTypeCopywritingGroupIdsForDisplay($config, $type);
+    }
+
+    public static function resolveTypeCopywritingGroupId($config, int $type): int
+    {
+        return AiPersonaSynthesisConfig::resolveTypeCopywritingGroupId($config, $type);
+    }
+
+    public static function resolveTypeCopywritingGroupEnabled($config, int $type): bool
+    {
+        return AiPersonaSynthesisConfig::resolveTypeCopywritingGroupEnabled($config, $type);
+    }
+
+    public static function resolveTypeCopywritingGroupIdForDisplay($config, int $type): int
+    {
+        return AiPersonaSynthesisConfig::resolveTypeCopywritingGroupIdForDisplay($config, $type);
+    }
+
     public static function normalizeTypeConfig($raw): array
     {
         return AiPersonaSynthesisConfig::normalizeTypeConfig($raw);

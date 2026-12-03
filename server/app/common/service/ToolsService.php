@@ -79,6 +79,7 @@ if (!defined('IMAI_TOOLS_CONFIG_LOADED')) {
  * @method static ShanjianService Shanjian()
  * @method static SoraService Sora()
  * @method static StoryboardService Storyboard()
+ * @method static CustomMixService CustomMix()
  * @method static AutomationService Automation()
  * @method static NotifyService Notify()
  * @method static CopywritingService Copywriting()
@@ -5520,6 +5521,33 @@ class StoryboardService
             ->setRequest($params)
             ->setMethod('POST')
             ->send()
+            ->response;
+    }
+
+    public function status($params): array
+    {
+        return app(ToolsService::class)
+            ->setApiUrl('/api/storyboard/status')
+            ->setRequest($params)
+            ->setMethod('POST')
+            ->sendWithoutThrow()
+            ->response;
+    }
+}
+
+
+class CustomMixService
+{
+    public function create($params): array
+    {
+        // 中台未单独开放 /api/custom_mix/video，与分镜混剪共用同一套成片接口。
+        // sendWithoutThrow：失败码也带回原文，避免 message() 抛出的空异常被收成「系统错误」。
+        return app(ToolsService::class)
+            ->setApiUrl('/api/storyboard/video')
+            ->setRequest($params)
+            ->setMethod('POST')
+            ->setTimeout(15, 90)
+            ->sendWithoutThrow()
             ->response;
     }
 

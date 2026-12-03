@@ -2,6 +2,7 @@ import {
     addCopywritingLibrary,
     batchAddCopywritingLibrary,
     cleanCopywritingLibrary,
+    batchMoveCopywritingGroup,
     deleteCopywritingLibrary,
     getCopywritingLibraryList,
     importCopywritingLibrary,
@@ -41,6 +42,14 @@ export interface CopyItem {
     /** 绑定的公共音乐分组，0=未绑定 */
     music_group_id?: number;
     music_group_name?: string;
+    /** 绑定的素材分组，可多个 */
+    material_group_id?: number;
+    material_group_ids?: number[];
+    material_group_items?: { id: number; name: string }[];
+    material_group_name?: string;
+    /** 所属文案分组，0=未分组 */
+    copy_group_id?: number;
+    copy_group_name?: string;
     source?: number;
     source_id?: number;
     source_version?: number;
@@ -67,6 +76,13 @@ export interface CopyFormData {
     publish_topic: string;
     /** 背景音乐分组，0=不绑定（出片按人设配置或系统随机） */
     music_group_id: number;
+    /** 素材分组，空数组=不绑定。视频剪辑已指定时以那里为准 */
+    material_group_id: number;
+    material_group_ids: number[];
+    /** 打开编辑时带上的分组，当前模式对不上时用来提示，不提交 */
+    material_group_items?: { id: number; name: string }[];
+    /** 文案分组，0=不归组 */
+    copy_group_id: number;
 }
 
 export const copyTabs = [
@@ -192,6 +208,41 @@ export const useCopyLibrary = (personId: Ref<string>, personaName: Ref<string>) 
         selectedCopyIds.value = isAllCopySelected.value ? [] : copyList.value.map((item) => item.id);
     };
 
+    const handleSetCopySelection = (ids: number[]): void => {
+        if (!copyBatchMode.value) return;
+        const allowed = new Set(copyList.value.map((item) => item.id));
+        selectedCopyIds.value = ids.filter((id) => allowed.has(id));
+    };
+
+    const handleMoveCopies = async (groupId: number, explicitIds?: number[]): Promise<boolean> => {
+        const ids = (explicitIds?.length ? explicitIds : selectedCopyIds.value).filter((id) => id > 0);
+        if (!ids.length) {
+            uni.$u.toast("请选择要移动的文案");
+            return false;
+        }
+        if (copyTab.value !== CopyLibraryTypeEnum.DRIVE) {
+            uni.$u.toast("发布文案不分组");
+            return false;
+        }
+        uni.showLoading({ title: "移动中...", mask: true });
+        try {
+            await batchMoveCopywritingGroup({
+                persona_id: personId.value,
+                ids,
+                copy_group_id: groupId > 0 ? groupId : 0,
+            });
+            uni.hideLoading();
+            uni.$u.toast("已移动");
+            if (!explicitIds?.length) handleCancelCopyBatch();
+            await queryCopyList();
+            return true;
+        } catch (error: any) {
+            uni.hideLoading();
+            uni.$u.toast(error || "移动失败，请重试");
+            return false;
+        }
+    };
+
     const handleConfirmCopyBatchDelete = (): void => {
         if (!selectedCopyIds.value.length) {
             uni.showToast({ title: "请选择要删除的文案", icon: "none", duration: 2000 });
@@ -201,6 +252,7 @@ export const useCopyLibrary = (personId: Ref<string>, personaName: Ref<string>) 
             title: "批量删除",
             content: `确定删除已选的 ${selectedCopyIds.value.length} 条文案吗？`,
             confirmColor: "#F56C6C",
+            cancelText: "取消",
             confirmText: "删除",
             success: async ({ confirm }) => {
                 if (!confirm) return;
@@ -233,6 +285,7 @@ export const useCopyLibrary = (personId: Ref<string>, personaName: Ref<string>) 
             title: "一键清理",
             content: `将清理「${currentCopyTypeLabel.value}」下的全部 ${count} 条文案，清理后不可恢复，确定清理吗？`,
             confirmColor: "#F56C6C",
+            cancelText: "取消",
             confirmText: "清理",
             success: async ({ confirm }) => {
                 if (!confirm) return;
@@ -294,6 +347,15 @@ export const useCopyLibrary = (personId: Ref<string>, personaName: Ref<string>) 
         queryCopyList();
     };
 
+    const materialGroupIdsOf = (item: CopyItem): number[] => {
+        const fromList = Array.isArray(item.material_group_ids)
+            ? item.material_group_ids.map((id) => Number(id) || 0).filter((id) => id > 0)
+            : [];
+        if (fromList.length) return fromList;
+        const single = Number(item.material_group_id) || 0;
+        return single > 0 ? [single] : [];
+    };
+
     const handleOpenAddCopy = (): void => {
         editingCopy.value = {
             title: "",
@@ -303,6 +365,9 @@ export const useCopyLibrary = (personId: Ref<string>, personaName: Ref<string>) 
             publish_content: "",
             publish_topic: "",
             music_group_id: 0,
+            material_group_id: 0,
+            material_group_ids: [],
+            copy_group_id: 0,
         };
         showCopyEdit.value = true;
     };
@@ -317,6 +382,10 @@ export const useCopyLibrary = (personId: Ref<string>, personaName: Ref<string>) 
             publish_content: item.publish_content ?? "",
             publish_topic: item.publish_topic ?? "",
             music_group_id: Number(item.music_group_id) || 0,
+            material_group_id: Number(item.material_group_id) || 0,
+            material_group_ids: materialGroupIdsOf(item),
+            material_group_items: Array.isArray(item.material_group_items) ? item.material_group_items : [],
+            copy_group_id: Number(item.copy_group_id) || 0,
         };
         showCopyEdit.value = true;
     };
@@ -333,6 +402,9 @@ export const useCopyLibrary = (personId: Ref<string>, personaName: Ref<string>) 
             publish_content: form.publish_content,
             publish_topic: form.publish_topic,
             music_group_id: Number(form.music_group_id) || 0,
+            material_group_id: Number(form.material_group_ids?.[0]) || 0,
+            material_group_ids: form.material_group_ids || [],
+            copy_group_id: Number(form.copy_group_id) || 0,
             sort: 0,
             status: 1,
         };
@@ -380,6 +452,7 @@ export const useCopyLibrary = (personId: Ref<string>, personaName: Ref<string>) 
                 uni.showModal({
                     title: "这条你手动改过",
                     content: res?.msg || "确定按公共模板覆盖吗？覆盖后改动找不回来。",
+                    cancelText: "取消",
                     confirmText: "覆盖",
                     success: async ({ confirm }) => {
                         if (!confirm) {
@@ -417,6 +490,7 @@ export const useCopyLibrary = (personId: Ref<string>, personaName: Ref<string>) 
             title: "提示",
             content: "确定删除该文案吗？",
             confirmColor: "#F56C6C",
+            cancelText: "取消",
             success: async ({ confirm }) => {
                 if (!confirm) return;
                 uni.showLoading({ title: "删除中...", mask: true });
@@ -564,18 +638,27 @@ export const useCopyLibrary = (personId: Ref<string>, personaName: Ref<string>) 
                 driver_type: driverType,
             });
             uni.hideLoading();
-            // 背景音乐分组匹配不上时后端只给 warning，不阻断导入，这里一次性提示给用户
-            const warnings: string[] = Array.isArray(importRes?.warnings) ? importRes.warnings : [];
-            if (warnings.length) {
-                uni.showModal({
-                    title: "导入完成",
-                    content: warnings.slice(0, 3).join("\n"),
-                    showCancel: false,
-                    confirmText: "知道了",
-                });
-            } else {
-                uni.showToast({ title: "导入成功", icon: "none", duration: 3000 });
-            }
+            // 素材分组、文案分组名称对不上时后端只给 warning，不阻断导入。
+            // hideLoading 和弹窗写在同一次刷新里时，弹窗会被加载框一起关掉，所以晚一拍再提示。
+            const warningSource = importRes?.warnings;
+            const warnings: string[] = (Array.isArray(warningSource)
+                ? warningSource
+                : warningSource && typeof warningSource === "object"
+                  ? Object.values(warningSource)
+                  : []
+            ).filter((item): item is string => typeof item === "string" && item.trim() !== "");
+            setTimeout(() => {
+                if (warnings.length) {
+                    uni.showModal({
+                        title: "导入完成",
+                        content: warnings.slice(0, 3).join("\n"),
+                        showCancel: false,
+                        confirmText: "知道了",
+                    });
+                } else {
+                    uni.showToast({ title: "导入成功", icon: "none", duration: 3000 });
+                }
+            }, 400);
             // 视频驱动：导入后切到对应类型，方便查看结果
             if (copyTab.value === CopyLibraryTypeEnum.DRIVE) {
                 copyDriveType.value = driverType;
@@ -615,6 +698,8 @@ export const useCopyLibrary = (personId: Ref<string>, personaName: Ref<string>) 
         handleToggleCopyBatch,
         handleToggleCopySelected,
         handleToggleSelectAllCopy,
+        handleSetCopySelection,
+        handleMoveCopies,
         handleCancelCopyBatch,
         handleConfirmCopyBatchDelete,
         handleCleanCopy,

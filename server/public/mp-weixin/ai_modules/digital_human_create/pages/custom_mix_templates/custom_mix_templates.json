@@ -1,0 +1,6 @@
+{
+  "navigationBarTitleText": "自定义新闻体",
+  "usingComponents": {
+    "custom-mix-preview": "../../components/custom-mix-preview"
+  }
+}

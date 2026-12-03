@@ -149,6 +149,7 @@ export enum SidebarTypeEnum {
     ONE_WORD_VIDEO = 6,
     // 分镜混剪
     STORYBOARD_MIX = 7,
+    CUSTOM_MIX = 13,
     // 形象克隆
     ANCHOR_CLONE = 8,
     // 声音克隆
@@ -171,6 +172,7 @@ export enum CreateVideoTypeEnum {
     NEWS = 5,
     SENTENCE = 6,
     STORYBOARD = 7,
+    CUSTOM_MIX = 13,
     HOT_WRITE = 8,
     /** 闪剪数字人纯口播（展示仍归「数字人口播」） */
     DIGITAL_HUMAN_SHANJIAN = 9,

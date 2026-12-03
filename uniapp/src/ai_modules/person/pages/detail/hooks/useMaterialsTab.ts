@@ -571,6 +571,7 @@ export const useMaterialsTab = ({
         uni.showLoading({ title: "切换中...", mask: true });
         try {
             await updatePerson({ id: personId.value, material_use_mode: MATERIAL_KIND_TO_USE_MODE[kind] });
+            materialUseMode.value = MATERIAL_KIND_TO_USE_MODE[kind];
             materialKind.value = kind;
             // 两种模式的分组互不相通。切走后不再停在上一个模式的分组里。
             uploadTargetGroupId.value = null;
@@ -1538,6 +1539,7 @@ export const useMaterialsTab = ({
             title: "一键清理",
             content: `将删除使用已达${materialCleanThreshold.value}次及以上的全部素材，删除后不可恢复，确定清理吗？`,
             confirmColor: "#F56C6C",
+            cancelText: "取消",
             confirmText: "清理",
             success: async ({ confirm }) => {
                 if (!confirm) return;

@@ -371,6 +371,7 @@ class AccountLogEnum
 
     //分镜混剪
     const TOKENS_DEC_STORYBOARD_VIDEO = 10300;
+    const TOKENS_DEC_CUSTOM_MIX_VIDEO = 10703;
     //图文爆款仿写
     const TOKENS_DEC_IMAGES_EXPLOSION_REWRITE = 10321;
     //爆款复刻小红书图文改写（按张）
@@ -517,6 +518,7 @@ class AccountLogEnum
         self::TOKENS_DEC_PUBLIC_COPYWRITING_REWRITE,
 
         self::TOKENS_DEC_STORYBOARD_VIDEO,
+        self::TOKENS_DEC_CUSTOM_MIX_VIDEO,
         self::TOKENS_DEC_IMAGES_EXPLOSION_REWRITE,
         self::TOKENS_DEC_VIDEO_IMITATION_XHS_IMAGE,
 
@@ -818,6 +820,7 @@ class AccountLogEnum
             self::TOKENS_DEC_COZE_COPYWRITING => 'Coze智能体文案生成减少算力',
             self::TOKENS_DEC_COZE_COPYWRITING_SENIOR => 'Coze智能体文案(高级版)生成减少算力',
             self::TOKENS_DEC_STORYBOARD_VIDEO => '分镜生成视频任务减少算力',
+            self::TOKENS_DEC_CUSTOM_MIX_VIDEO => '自定义新闻体生成视频减少算力',
             self::TOKENS_DEC_IMAGES_EXPLOSION_REWRITE => '图文爆款提取减少算力',
             self::TOKENS_DEC_VIDEO_IMITATION_XHS_IMAGE => '爆款复刻小红书图文改写减少算力',
             self::TOKENS_DEC_DOUYIN_JS => '【抖音】扫码发布减少算力',

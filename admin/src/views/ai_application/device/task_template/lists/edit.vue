@@ -321,7 +321,6 @@ const SCENE_CONFIG: Record<number, { label: string; platforms: PlatformItem[] }>
         platforms: [
             { type: DOYIN_TYPE, name: "抖音" },
             { type: XHS_TYPE, name: "小红书" },
-            { type: KUAISHOU_TYPE, name: "快手" },
         ],
     },
     2: {
@@ -329,7 +328,6 @@ const SCENE_CONFIG: Record<number, { label: string; platforms: PlatformItem[] }>
         platforms: [
             { type: DOYIN_TYPE, name: "抖音" },
             { type: XHS_TYPE, name: "小红书" },
-            { type: KUAISHOU_TYPE, name: "快手" },
         ],
     },
     3: {

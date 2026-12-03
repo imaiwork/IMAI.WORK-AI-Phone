@@ -31,20 +31,25 @@ class StoryboardVideoSettingLogic extends ApiLogic
     const STORYBOARD_VIDEO_CREATE = 'storyboard_video_create';
     const STORYBOARD_VIDEO_STATUS = 'storyboard_video_status';
 
+    private const OSS_REGIONS = ['cn-beijing', 'cn-hangzhou', 'cn-shenzhen', 'cn-shanghai'];
+
     public static function add(array $params): bool
     {
         $default = ConfigService::get('storage', 'default', 'local');
         if ($default !== 'aliyun') {
             message('该功能仅限开启阿里云oss后使用');
         }
-        $ossConfig = ConfigService::get('storage', 'aliyun');
-        if (empty($ossConfig['Location']) || empty($ossConfig['bucket'])) {
-            message('请先配置阿里云oss');
+        $ossConfig = (array)ConfigService::get('storage', 'aliyun');
+        $bucket = trim((string)($ossConfig['bucket'] ?? ''));
+        if ($bucket === '') {
+            message('分镜混剪需要配置阿里云 OSS 的 Bucket，请联系站点管理员');
         }
-        $ossRegion = $ossConfig['Location'];
-        $pattern   = ['cn-beijing', 'cn-hangzhou', 'cn-shenzhen', 'cn-shanghai'];
-        $region    = self::matchAnySubstring($ossRegion, $pattern);
-        if (!$region) {
+        $location = self::resolveOssLocation($ossConfig);
+        if ($location === '') {
+            message('分镜混剪需要配置阿里云 OSS 的 Location（地域），请联系站点管理员');
+        }
+        $region = self::resolveOssRegion($location);
+        if ($region === null) {
             message('仅限 华东2（上海）、华北2（北京）、华东1（杭州）、华南1（深圳）区域的oss才可使用');
         }
         $name       = $params['name'] ?? '分镜混剪任务-' . date('YmdHis') . rand(100000, 999999);
@@ -59,7 +64,7 @@ class StoryboardVideoSettingLogic extends ApiLogic
         //替换oss域名
         foreach ($params['MediaGroupArray'] as $key => $value) {
             foreach ($params['MediaGroupArray'][$key]['MediaArray'] as $key1 => $value1) {
-                $params['MediaGroupArray'][$key]['MediaArray'][$key1] = self::replaceOssDomain($value1, $ossRegion, $ossConfig['bucket']);
+                $params['MediaGroupArray'][$key]['MediaArray'][$key1] = self::replaceOssDomain($value1, $location, $bucket);
                 if (str_contains($value1, 'mp4') && $picStatus) {
                     //生成缩略图
                     $videos          = [
@@ -151,7 +156,7 @@ class StoryboardVideoSettingLogic extends ApiLogic
             'Count'    => $number,
             'Width'    => $width,
             'Height'   => $height,
-            'MediaURL' => 'https://' . $ossConfig['bucket'] . '.' . $ossRegion . '.aliyuncs.com/uploads/video/' . date('Ymd') . '/' . $taskId . '_{index}.mp4',
+            'MediaURL' => 'https://' . $bucket . '.' . $location . '.aliyuncs.com/uploads/video/' . date('Ymd') . '/' . $taskId . '_{index}.mp4',
         ];
 
         try {
@@ -439,14 +444,25 @@ class StoryboardVideoSettingLogic extends ApiLogic
         return true;
     }
 
-    public static function matchAnySubstring(string $originalStr, array $targetSubstrings)
+    private static function resolveOssLocation(array $ossConfig): string
     {
-        foreach ($targetSubstrings as $sub) {
-            if (str_contains($originalStr, $sub)) {
-                return $sub;
-            }
+        $location = trim((string)($ossConfig['Location'] ?? ''));
+        if ($location !== '') {
+            return $location;
         }
-        return false;
+
+        $domain = trim((string)($ossConfig['domain'] ?? ''));
+        $host = strtolower((string)parse_url(str_contains($domain, '://') ? $domain : 'https://' . $domain, PHP_URL_HOST));
+        $bucket = preg_quote(trim((string)($ossConfig['bucket'] ?? '')), '/');
+        // 仅从阿里云标准 Endpoint 或当前 Bucket 的原生域名推断地域。
+        preg_match('/\A(?:' . $bucket . '\.)?(oss-cn-[a-z0-9-]+?)(?:-internal)?\.aliyuncs\.com\z/', $host, $matches);
+        return $matches[1] ?? '';
+    }
+
+    private static function resolveOssRegion(string $location): ?string
+    {
+        $region = preg_replace('/\Aoss-|-internal\z/', '', $location);
+        return in_array($region, self::OSS_REGIONS, true) ? $region : null;
     }
 
     public static function checkTaskStatus()
@@ -455,14 +471,13 @@ class StoryboardVideoSettingLogic extends ApiLogic
         if (empty($tasks)) {
             return true;
         }
-        $service   = \app\common\service\ToolsService::storyboard();
-        $ossRegion = ConfigService::get('storage', 'aliyun')['Location'];
-        $pattern   = ['cn-beijing', 'cn-hangzhou', 'cn-shenzhen', 'cn-shanghai'];
-        $region    = self::matchAnySubstring($ossRegion, $pattern);
-        if (!$region) {
-            echo '请先配置阿里云OSS存储';
+        $ossConfig = (array)ConfigService::get('storage', 'aliyun');
+        $region = self::resolveOssRegion(self::resolveOssLocation($ossConfig));
+        if ($region === null) {
+            echo '分镜混剪需要配置受支持的阿里云 OSS 地域';
             return false;
         }
+        $service = \app\common\service\ToolsService::storyboard();
         foreach ($tasks as $task) {
             $params['result_id'] = $task['result_id'];
             $params['task_id']   = $task['task_id'];

@@ -597,6 +597,7 @@
 <script setup lang="ts">
 import dayjs from "dayjs";
 import { ElScrollbar } from "element-plus";
+import { useAppStore } from "@/stores/app";
 import { getPublishAccountList, addMatrixTask, publishDeviceTask, checkTaskPublishTime } from "@/api/device";
 import { uploadImage } from "@/api/app";
 import { PublishTaskTypeEnum, MaterialActionType, MaterialTypeEnum, SidebarTypeEnum } from "../_enums";
@@ -1330,8 +1331,14 @@ const initPublishJsonForStep3 = () => {
 // =================================================================================================
 
 const getAccountList = async () => {
-    const { lists } = await getPublishAccountList({ page_size: 999 });
-    accountList.value = lists;
+    const store = useAppStore();
+    const { lists } = await getPublishAccountList({ page_size: 999, scene: 1 });
+    // 前端兜底:sph_publish 关闭时过滤掉视频号(type=1)账号
+    if (!store.getManualTaskSwitch.sph_publish) {
+        accountList.value = (lists || []).filter((item: any) => item.type !== 1);
+    } else {
+        accountList.value = lists || [];
+    }
 };
 initPublishJsonForStep3();
 

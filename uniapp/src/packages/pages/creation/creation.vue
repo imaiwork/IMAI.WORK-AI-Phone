@@ -378,6 +378,7 @@ enum VideoType {
     HOTSPOT = 10,
     /** 爆款玩法（影视换脸改词/跳舞换脸） */
     PLAY_VIDEO = 11,
+    CUSTOM_MIX = 13,
 }
 
 /** 视频创作队列状态 */
@@ -411,6 +412,7 @@ const typeList = computed(() => {
             { name: "新闻体", key: VideoType.NEWS },
             { name: "一句话生成", key: VideoType.SENTENCE },
             { name: "分镜混剪", key: VideoType.MONTAGE_STORYBOARD },
+            { name: "自定义新闻体", key: VideoType.CUSTOM_MIX },
             { name: "爆款仿写", key: VideoType.HOT_WRITE },
             { name: "热点追踪", key: VideoType.HOTSPOT },
             { name: "爆款玩法", key: VideoType.PLAY_VIDEO },

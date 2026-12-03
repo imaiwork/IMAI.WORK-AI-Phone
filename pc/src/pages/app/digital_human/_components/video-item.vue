@@ -403,6 +403,7 @@ const getTypeName = (type: number) => {
         { name: "新闻体", key: CreateVideoTypeEnum.NEWS },
         { name: "一句话生成", key: CreateVideoTypeEnum.SENTENCE },
         { name: "分镜混剪", key: CreateVideoTypeEnum.STORYBOARD },
+        { name: "自定义新闻体", key: CreateVideoTypeEnum.CUSTOM_MIX },
         { name: "爆款仿写", key: CreateVideoTypeEnum.HOT_WRITE },
         { name: "热点追踪", key: CreateVideoTypeEnum.HOTSPOT },
         { name: "爆款玩法", key: CreateVideoTypeEnum.PLAY_VIDEO },

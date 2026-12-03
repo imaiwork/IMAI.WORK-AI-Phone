@@ -21,9 +21,19 @@
                 :auto-scroll-to-top-when-reload="false"
                 @query="queryCustomerList">
                 <leads-overview :statistics="statistics" :loading="statisticsLoading" />
-                <view class="flex items-center justify-between gap-[16rpx] mx-[40rpx] mt-[48rpx] mb-[16rpx]">
-                    <text class="text-xl font-semibold text-[#1E293B]">客户明细</text>
-                    <text class="text-[22rpx] text-[#617087]">沟通 · 互动 · 跟进</text>
+                <view class="mx-[40rpx] mt-[48rpx] mb-[16rpx] flex items-center justify-between gap-[16rpx]">
+                    <view class="min-w-0">
+                        <text class="text-xl font-semibold text-[#1E293B]">客户明细</text>
+                        <text class="mt-[6rpx] block text-[22rpx] leading-[32rpx] text-[#617087]">沟通 · 互动 · 跟进</text>
+                    </view>
+                    <view
+                        class="collect-entry"
+                        role="button"
+                        aria-label="采集号码"
+                        hover-class="opacity-60"
+                        @click="openCollectedContacts">
+                        <text>采集号码</text>
+                    </view>
                 </view>
                 <view class="domain-tabs">
                     <view
@@ -189,6 +199,10 @@ const emptyListTitle = computed(() => {
 const emptyListDescription = computed(() =>
     activePlatform.value !== "all" ? "切换平台，查看其他来源的客户。" : "有新的客户记录后，会显示在这里。",
 );
+
+const openCollectedContacts = () => {
+    uni.navigateTo({ url: "/packages/pages/customer_leads/collected_contacts" });
+};
 
 const handleDomain = (domain: Domain) => {
     if (activeDomain.value === domain) return;
@@ -640,6 +654,10 @@ onLoad(() => {
 </script>
 
 <style scoped lang="scss">
+.collect-entry {
+    @apply flex min-h-[88rpx] shrink-0 items-center px-[8rpx] text-[26rpx] font-medium text-primary;
+}
+
 .domain-tabs {
     @apply flex gap-[48rpx] mx-[36rpx] border-[0] border-b-[2rpx] border-solid border-[#E8EDF4];
 }

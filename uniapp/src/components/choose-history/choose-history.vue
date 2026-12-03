@@ -229,6 +229,7 @@ enum VideoType {
     DIGITAL_HUMAN_SHANJIAN = 9,
     /** 爆款玩法 */
     PLAY_VIDEO = 11,
+    CUSTOM_MIX = 13,
 }
 
 const typeList = [
@@ -240,6 +241,7 @@ const typeList = [
     { name: "新闻体", key: VideoType.NEWS },
     { name: "一句话生成", key: VideoType.SENTENCE },
     { name: "分镜混剪", key: VideoType.MONTAGE_STORYBOARD },
+    { name: "自定义新闻体", key: VideoType.CUSTOM_MIX },
     { name: "爆款玩法", key: VideoType.PLAY_VIDEO },
 ];
 
@@ -252,6 +254,7 @@ const typeNameMap: Record<number, string> = {
     [VideoType.NEWS]: "新闻体",
     [VideoType.SENTENCE]: "一句话生成",
     [VideoType.MONTAGE_STORYBOARD]: "分镜混剪",
+    [VideoType.CUSTOM_MIX]: "自定义新闻体",
 };
 
 const allTabList = [

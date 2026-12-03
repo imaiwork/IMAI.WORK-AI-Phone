@@ -67,8 +67,10 @@
                                 </text>
                             </view>
                             <view class="copy-import-tpl" @click="handleCopyTemplate">
-                                <u-icon name="attach" color="#0761D9" size="28"></u-icon>
-                                <text>复制模板链接</text>
+                                <u-icon name="attach" :color="copyTipOk === false ? '#E11D48' : '#0761D9'" size="28"></u-icon>
+                                <text :class="copyTipOk === false ? 'text-[#E11D48]' : ''">
+                                    {{ copyTip || "复制模板链接" }}
+                                </text>
                             </view>
                         </view>
                     </scroll-view>
@@ -84,7 +86,6 @@
 
 <script setup lang="ts">
 import config from "@/config";
-import { useCopy } from "@/hooks/useCopy";
 import { CopyDriverTypeEnum, CopyLibraryTypeEnum } from "../hooks/useCopyLibrary";
 
 const props = defineProps<{
@@ -109,22 +110,24 @@ const driveOptions = [
     {
         key: CopyDriverTypeEnum.NEWS,
         name: "新闻体",
-        desc: "一行视频文案对应一行发布文案。A 列是多行标题，后面三列是发布标题、正文和话题，可以不填。E 列背景音乐填系统音乐分组名称，留空或匹配不上按系统默认。",
+        desc: "一行视频文案对应一行发布文案。A 列是多行标题，后面三列是发布标题、正文和话题，可以不填。背景音乐填系统音乐分组名称，留空或匹配不上按系统默认。素材分组、文案分组填已有名称，对上就绑定；留空、对不上，或表格里没有这两列，文案仍会导入，只是不绑定。",
     },
     {
         key: CopyDriverTypeEnum.VOICEOVER,
         name: "口播文案",
-        desc: "一行视频文案对应一行发布文案。标题和口播必填，发布标题、正文、话题可以不填。F 列背景音乐填系统音乐分组名称，留空或匹配不上按系统默认。",
+        desc: "一行视频文案对应一行发布文案。标题和口播必填，发布标题、正文、话题可以不填。背景音乐填系统音乐分组名称，留空或匹配不上按系统默认。素材分组、文案分组填已有名称，对上就绑定；留空、对不上，或表格里没有这两列，文案仍会导入，只是不绑定。",
     },
     {
         key: CopyDriverTypeEnum.CLIPS,
         name: "素材混剪口播",
-        desc: "和口播文案同一份表。标题和口播必填，发布标题、正文、话题可以不填。F 列背景音乐填系统音乐分组名称，留空或匹配不上按系统默认。",
+        desc: "和口播文案同一份表。标题和口播必填，发布标题、正文、话题可以不填。背景音乐填系统音乐分组名称，留空或匹配不上按系统默认。素材分组、文案分组填已有名称，对上就绑定；留空、对不上，或表格里没有这两列，文案仍会导入，只是不绑定。",
     },
 ];
 
 const selectedDriveIndex = ref(0);
 const showDriveOptions = ref(false);
+const copyTip = ref("");
+const copyTipOk = ref<boolean | null>(null);
 const selectedDriveOption = computed(() => driveOptions[selectedDriveIndex.value] ?? driveOptions[0]);
 const selectedDriverType = computed(() =>
     isPublish.value ? CopyDriverTypeEnum.PUBLISH : selectedDriveOption.value.key,
@@ -139,6 +142,8 @@ watch(
     () => props.modelValue,
     (visible) => {
         showDriveOptions.value = false;
+        copyTip.value = "";
+        copyTipOk.value = null;
         if (visible) selectedDriveIndex.value = 0;
     },
 );
@@ -147,10 +152,25 @@ const handleSelect = (driverType: CopyDriverTypeEnum): void => {
     emit("select", driverType);
 };
 
-const { copy } = useCopy();
-
-const handleCopyTemplate = () => {
-    copy(`${config.baseUrl}static/file/template/copywrite_temp.zip`);
+const handleCopyTemplate = (): void => {
+    const url = `${config.baseUrl}static/file/template/copywrite_temp_v2.zip`;
+    const finish = (ok: boolean): void => {
+        copyTipOk.value = ok;
+        copyTip.value = ok ? "已复制，到浏览器粘贴打开即可下载" : "没复制上，请再点一次";
+    };
+    const fallback = (): void => {
+        uni.setClipboardData({
+            data: url,
+            success: () => finish(true),
+            fail: () => finish(false),
+        });
+    };
+    const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+    if (clipboard?.writeText) {
+        clipboard.writeText(url).then(() => finish(true)).catch(() => fallback());
+        return;
+    }
+    fallback();
 };
 </script>
 

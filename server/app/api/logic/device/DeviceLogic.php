@@ -180,6 +180,9 @@ class DeviceLogic extends BasePersonaLogic
             }
             $beforeData = $find->toArray();
             $didWrite = false;
+            if (array_key_exists('is_ai_label', $params)) {
+                $params['is_ai_label'] = (int)$params['is_ai_label'] === 1 ? 1 : 0;
+            }
             if (isset($params['persona_id'])) {
                 $persona = AiPersona::where('id', $params['persona_id'])->findOrEmpty();
                 if ($persona->isEmpty()) {
@@ -200,6 +203,11 @@ class DeviceLogic extends BasePersonaLogic
                             Cache::store('material_redis')->delete($rediskey);
                         }
                     }
+                }
+                if (array_key_exists('is_ai_label', $params)) {
+                    $find->is_ai_label = $params['is_ai_label'];
+                    $find->save();
+                    $didWrite = true;
                 }
             } else {
                 $find->save($params);
@@ -1218,6 +1226,7 @@ class DeviceLogic extends BasePersonaLogic
                     $singleShotDuration = (int)$singleShotPick['duration'];
                     // 覆盖 case 4 里下发的设定时长：一镜到底按素材实际时长出片
                     $extradata['videoDuration'] = $singleShotDuration;
+                    $extradata['single_shot'] = 1;
                 } else {
                     $selectedMaterials = $squareEnabled
                         ? ShanjianVideoSettingLogic::formatMaterialsForSetting(

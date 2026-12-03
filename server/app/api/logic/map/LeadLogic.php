@@ -80,15 +80,22 @@ class LeadLogic extends ApiLogic
             $data = $search['data'];
             $parsed = $search['parsed'];
             $cards = $search['cards'];
-            $assistantMessage = self::createAssistantCardsMessage($conversation, $request, $response, $data, $parsed, $cards, $billingUnit);
-
-            self::saveRecords((string)$conversation->conversation_id, (int)$assistantMessage->id, $cards);
+            [$assistantMessage, $newCardCount] = self::createAssistantCardsMessage(
+                $conversation,
+                $request,
+                $response,
+                $data,
+                $parsed,
+                $cards,
+                $billingUnit
+            );
 
             Log::channel('map')->write('[地图获客][chat结束] 处理成功 | ' . json_encode([
                 'uid'             => (int)self::$uid,
                 'conversation_id' => (string)$conversation->conversation_id,
                 'message_id'      => (int)$assistantMessage->id,
                 'lead_count'      => count($cards),
+                'new_card_count'  => $newCardCount,
                 'fallback_used'   => (bool)($data['fallback_used'] ?? false),
             ], JSON_UNESCAPED_UNICODE));
 
@@ -907,6 +914,11 @@ class LeadLogic extends ApiLogic
         }
     }
 
+    /**
+     * 写入卡片助手消息，并只对「本会话新增」的线索扣费与落库。
+     *
+     * @return array{0: MapLeadMessage, 1: int} 助手消息与本次新增线索数
+     */
     private static function createAssistantCardsMessage(
         MapLeadConversation $conversation,
         array $request,
@@ -915,11 +927,24 @@ class LeadLogic extends ApiLogic
         array $parsed,
         array $cards,
         float $billingUnit
-    ): MapLeadMessage {
+    ): array {
         Db::startTrans();
         try {
             $time = time();
+            // 会话级串行：同一会话的并发请求在这里排队，避免各自都判定「无重复」后重复扣费
+            $lockedConversation = MapLeadConversation::where('conversation_id', $conversation->conversation_id)
+                ->lock(true)
+                ->findOrEmpty();
+            if ($lockedConversation->isEmpty()) {
+                throw new \Exception('会话不存在或无权限访问');
+            }
+            $conversation = $lockedConversation;
+
             $leadCount = (int)($data['lead_count'] ?? count($cards));
+            // 按 poi_key 与本会话已落库线索比对：重复线索不扣费、不重复落库
+            $newCards = self::filterNewCards((string)$conversation->conversation_id, $cards);
+            $newCardCount = count($newCards);
+
             $extra = self::responseSummary($response, $data, $parsed);
             $extra['request'] = self::remoteRequest($request);
 
@@ -935,7 +960,11 @@ class LeadLogic extends ApiLogic
                 'update_time'     => $time,
             ]);
 
-            $billing = self::chargeCards((int)$assistantMessage->id, (string)$conversation->conversation_id, $cards, $billingUnit);
+            self::saveRecords((string)$conversation->conversation_id, (int)$assistantMessage->id, $newCards);
+
+            $billing = self::chargeCards((int)$assistantMessage->id, (string)$conversation->conversation_id, $newCards, $billingUnit);
+            $billing['returned_count'] = count($cards);
+            $billing['deduplicated_count'] = max(0, count($cards) - $newCardCount);
             $extra['cards'] = self::publicCards($cards);
             $extra['billing'] = $billing;
 
@@ -946,15 +975,15 @@ class LeadLogic extends ApiLogic
 
             $conversation->save([
                 'title'        => $conversation->title ?: self::buildTitle($request, $parsed),
-                'last_content' => self::buildResultText($leadCount),
-                'lead_count'   => (int)$conversation->lead_count + $leadCount,
+                'last_content' => self::buildResultText($leadCount, $newCardCount),
+                'lead_count'   => (int)$conversation->lead_count + $newCardCount,
                 'status'       => self::STATUS_SUCCESS,
                 'fail_reason'  => '',
                 'update_time'  => $time,
             ]);
 
             Db::commit();
-            return $assistantMessage;
+            return [$assistantMessage, $newCardCount];
         } catch (\Throwable $e) {
             Db::rollback();
             try {
@@ -974,6 +1003,10 @@ class LeadLogic extends ApiLogic
         }
     }
 
+    /**
+     * 落库新增线索；失败必须抛出，让外层事务回滚扣费，避免「扣了费没落库」
+     * 导致下一轮请求把同一批线索再次当成新增线索重复扣费。
+     */
     private static function saveRecords(string $conversationId, int $messageId, array $cards): void
     {
         if (empty($cards)) {
@@ -996,7 +1029,83 @@ class LeadLogic extends ApiLogic
                 'count'           => count($cards),
                 'message'         => $e->getMessage(),
             ], JSON_UNESCAPED_UNICODE));
+            throw $e;
         }
+    }
+
+    /**
+     * 过滤出本会话尚未落库的线索：同批按 poi_key 去重，再排除本会话已有 poi_key。
+     *
+     * @param array<int, array<string, mixed>> $cards
+     * @return array<int, array<string, mixed>>
+     */
+    private static function filterNewCards(string $conversationId, array $cards): array
+    {
+        $cards = self::dedupeCards($cards);
+        if (empty($cards)) {
+            return [];
+        }
+
+        $keys = [];
+        foreach ($cards as $card) {
+            $key = self::stringValue($card['key'] ?? '');
+            if ($key !== '') {
+                $keys[] = $key;
+            }
+        }
+
+        $existing = [];
+        foreach (array_chunk(array_values(array_unique($keys)), 500) as $chunk) {
+            $rows = MapLeadRecord::where('conversation_id', $conversationId)
+                ->whereIn('poi_key', $chunk)
+                ->column('poi_key');
+            foreach ($rows as $rowKey) {
+                $existing[(string)$rowKey] = true;
+            }
+        }
+
+        $result = [];
+        foreach ($cards as $card) {
+            $key = self::stringValue($card['key'] ?? '');
+            if ($key === '' || isset($existing[$key])) {
+                continue;
+            }
+            $result[] = $card;
+        }
+
+        return $result;
+    }
+
+    /**
+     * 同一批卡片按 poi_key 去重，保留首次出现的位置；后者带电话时替换掉无电话的同 key 卡片。
+     *
+     * @param array<int, array<string, mixed>> $cards
+     * @return array<int, array<string, mixed>>
+     */
+    private static function dedupeCards(array $cards): array
+    {
+        $map = [];
+        foreach ($cards as $card) {
+            if (!is_array($card)) {
+                continue;
+            }
+            $key = self::stringValue($card['key'] ?? '');
+            if ($key === '') {
+                continue;
+            }
+            if (!isset($map[$key])) {
+                $map[$key] = $card;
+                continue;
+            }
+            if (
+                self::stringValue($map[$key]['phone'] ?? '') === ''
+                && self::stringValue($card['phone'] ?? '') !== ''
+            ) {
+                $map[$key] = $card;
+            }
+        }
+
+        return array_values($map);
     }
 
     private static function normalizeChatParams(array $params): array
@@ -1199,7 +1308,8 @@ class LeadLogic extends ApiLogic
             ];
         }
 
-        return $result;
+        // 上游翻页结果存在重叠数据，同一批内按 poi_key 去重，避免同一条线索被计费多次
+        return self::dedupeCards($result);
     }
 
     private static function buildRecords(string $conversationId, int $messageId, array $cards): array
@@ -1325,9 +1435,18 @@ class LeadLogic extends ApiLogic
         return self::limitString($title !== '' ? $title : '地图获客' . date('YmdHis'), 100);
     }
 
-    private static function buildResultText(int $leadCount): string
+    private static function buildResultText(int $leadCount, int $newCount): string
     {
-        return $leadCount > 0 ? '找到 ' . $leadCount . ' 条线索' : '未找到相关线索';
+        if ($leadCount <= 0) {
+            return '未找到相关线索';
+        }
+        if ($newCount <= 0) {
+            return '本次未获取到新线索（' . $leadCount . ' 条均已获取过，不重复计费）';
+        }
+        if ($newCount < $leadCount) {
+            return '新增 ' . $newCount . ' 条线索（另有 ' . ($leadCount - $newCount) . ' 条已获取过，不重复计费）';
+        }
+        return '找到 ' . $leadCount . ' 条线索';
     }
 
     private static function makeConversationId(): string

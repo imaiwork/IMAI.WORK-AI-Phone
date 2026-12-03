@@ -192,7 +192,8 @@ const canUseCurrentAgent = (item: any) => !shouldCheckAgentAccess.value || canUs
 
 const isAgentUnavailable = (item: any) => !canUseCurrentAgent(item);
 
-const shouldRenderAgentAccessTag = (item: any) => shouldCheckAgentAccess.value && shouldShowAgentAccessTag(item);
+const shouldRenderAgentAccessTag = (item: any) =>
+    shouldCheckAgentAccess.value && shouldShowAgentAccessTag(item, userInfo.value);
 
 const getAgentAccessTagText = (item: any) => getAgentPermissionTagText(item, userInfo.value);
 

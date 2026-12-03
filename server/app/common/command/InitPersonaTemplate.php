@@ -26,7 +26,7 @@ class InitPersonaTemplate extends Command
     protected function execute(Input $input, Output $output)
     {
         print_r("\n 初始化人物模板...\n");
-        return;
+        //return;
         try {
             $personas = AiPersona::where('workflow_template_id', 0)->order('id', 'desc')->limit(10)->select();
             //print_r($personas->toArray());die;

@@ -11,6 +11,7 @@ use app\api\logic\sv\MessageLogic;
 use think\facade\Db;
 use app\common\service\FileService;
 use app\common\model\kb\KbRobot;
+use app\common\service\ManualTaskSwitchService;
 
 /**
  * 列表
@@ -58,7 +59,20 @@ class AllAccountLists extends BaseApiDataLists implements ListsSearchInterface
         return self::SHOW_WECHAT_ACCOUNT
             && (int)$this->request->get('exclude_wechat', 0) !== 1
             && $this->userId > 0
-            && (int)$this->request->get('type', 0) === self::TYPE_WECHAT;
+            && (int)$this->request->get('type', 0) === self::TYPE_WECHAT
+            && $this->sphPublishAllowed();
+    }
+
+    /**
+     * 手动发布场景(scene=1)下,sph_publish 开关关闭时不返回 type=1(视频号)账号。
+     * 非发布场景(加好友/获线索/接管等)不受影响,全局 SHOW_WECHAT_ACCOUNT 仍保持现有口径。
+     */
+    private function sphPublishAllowed(): bool
+    {
+        if ((int)$this->request->get('scene', 0) !== 1) {
+            return true;
+        }
+        return ManualTaskSwitchService::isEnabled(ManualTaskSwitchService::SPH_PUBLISH);
     }
 
     /**
@@ -157,6 +171,10 @@ class AllAccountLists extends BaseApiDataLists implements ListsSearchInterface
             ->where($this->searchWhere);
 
         if (!self::SHOW_WECHAT_ACCOUNT) {
+            $query->where('w.type', '<>', self::TYPE_WECHAT);
+        }
+
+        if (!$this->sphPublishAllowed()) {
             $query->where('w.type', '<>', self::TYPE_WECHAT);
         }
 

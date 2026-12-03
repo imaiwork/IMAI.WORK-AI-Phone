@@ -15,7 +15,12 @@ export function createRechargeOrder(data: any) {
     return request.post({ url: '/GiftPackage/recharge', data })
 }
 // 预支付
-export function prePay(data: any) {
+export function prePay(data: {
+    order_id: number | string
+    from: string
+    pay_way: number | string
+    code?: string
+}) {
     return request.post({ url: '/pay/prePay', data })
 }
 

@@ -168,6 +168,11 @@ export function getIntentionCustomerLists(data: any) {
     return request.get({ url: "/display/intentionCustomerLists", data }, { ignoreCancel: true });
 }
 
+// 采集加微里可复制的手机号 / 微信号
+export function getCollectedContactLists(data: any) {
+    return request.get({ url: "/sv.addWechat/lists", data }, { ignoreCancel: true });
+}
+
 // 客资线索私信聊天记录
 export function getIntentionCustomerChatRecord(data: any) {
     return request.get({ url: "/display/privateMessageRecord", data });
