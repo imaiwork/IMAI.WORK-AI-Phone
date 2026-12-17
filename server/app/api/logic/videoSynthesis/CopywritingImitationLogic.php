@@ -34,6 +34,8 @@ use app\common\service\aiPersona\LeastUsedPicker;
 use app\common\service\aiPersona\MaterialUsageService;
 use app\common\service\aiPersona\SynthesisTemplateConfigService;
 use app\common\service\AiMaterialRelevanceService;
+use app\common\service\ai\OralCopySanitizer;
+use app\common\service\ai\VideoTitleSanitizer;
 use app\common\service\FileService;
 use app\common\service\hotspot\HotspotLog;
 use app\common\service\hotspot\VideoService;
@@ -719,7 +721,7 @@ class CopywritingImitationLogic extends BasePersonaLogic
             }
             $copywritingData = $decoded;
         }
-        $rewrittenText = $copywritingData['rewritten_text'] ?? '';
+        $rewrittenText = OralCopySanitizer::flattenForClip(trim((string)($copywritingData['rewritten_text'] ?? '')));
         $title = $copywritingData['title'] ?? '未命名仿写任务';
 
         if (empty($rewrittenText)) throw new \Exception('仿写文案内容为空');
@@ -827,13 +829,7 @@ class CopywritingImitationLogic extends BasePersonaLogic
         Log::channel('explosionVideoSynthesis')->write('纯AI文案生成请求：' . json_encode($copywritingLogContext, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
         $aiRes = AutoDeviceSettingLogic::copywriting($cozeParams, $userId, 6);
-        $content = $aiRes['content'] ?? '';
-        if (is_array($content)) {
-            $first = $content[0] ?? '';
-            $rewrittenText = is_scalar($first) ? trim((string)$first) : '';
-        } else {
-            $rewrittenText = trim((string)$content);
-        }
+        $rewrittenText = self::firstCopywritingText($aiRes);
         Log::channel('explosionVideoSynthesis')->write('纯AI文案生成结果：' . json_encode(array_merge($copywritingLogContext, [
             'content_preview' => mb_substr((string)$rewrittenText, 0, 500),
             'content_empty' => $rewrittenText === '' ? 1 : 0,
@@ -980,7 +976,7 @@ class CopywritingImitationLogic extends BasePersonaLogic
             $content = [];
         }
 
-        $taskMsg = trim((string)($content['rewritten_text'] ?? ''));
+        $taskMsg = OralCopySanitizer::flattenForClip(trim((string)($content['rewritten_text'] ?? '')));
         $taskTitle = trim((string)($content['title'] ?? ''));
         $parsedTitle = $taskTitle;
         if ($taskTitle === '') {
@@ -1077,7 +1073,7 @@ class CopywritingImitationLogic extends BasePersonaLogic
         }
 
         $text = sprintf(
-            "我的IP名称是%s。\n\nIP介绍如下：\n%s\n\n账号类型是%s。\n\n我的职业/业务是：\n%s\n\n我主要分享的内容是：\n%s\n\n我想给谁看的是：\n%s\n\n这个账号整体想呈现的感觉是：\n%s\n\n我所在的城市/地点是：\n%s\n\n我希望用户看完内容之后的行为是：\n%s\n\n我正在销售的产品/服务是：\n%s\n\n我想卖给的人群是：\n%s\n\n相比同行，我的优势是：\n%s\n\n以下是我的产品内容：\n%s",
+            "我的IP名称是%s。\n\nIP介绍如下：\n%s\n\n账号类型是%s。\n\n我的职业/业务是：\n%s\n\n我主要分享的内容是：\n%s\n\n我想给谁看的是：\n%s\n\n写作语气（只控制说话方式，禁止把这些字写进文案或标题）：\n%s\n\n我所在的城市/地点是：\n%s\n\n我希望用户看完内容之后的行为是：\n%s\n\n我正在销售的产品/服务是：\n%s\n\n我想卖给的人群是：\n%s\n\n相比同行，我的优势是：\n%s\n\n以下是我的产品内容：\n%s",
             self::stringifyPersonaCopywritingField($ipName),
             self::stringifyPersonaCopywritingField($personaDesc),
             self::stringifyPersonaCopywritingField($accountType),
@@ -1086,7 +1082,7 @@ class CopywritingImitationLogic extends BasePersonaLogic
             self::stringifyPersonaCopywritingField($targetViewers),
             self::stringifyPersonaCopywritingField($tone),
             self::stringifyPersonaCopywritingField($locationCity),
-            self::stringifyPersonaCopywritingField($desiredAction),
+            \app\common\service\CopyCtaGuard::softenDesiredActionField($desiredAction),
             self::stringifyPersonaCopywritingField($whatYouSell),
             self::stringifyPersonaCopywritingField($targetBuyers),
             self::stringifyPersonaCopywritingField($advantage),
@@ -1971,6 +1967,384 @@ class CopywritingImitationLogic extends BasePersonaLogic
             Log::channel($channel)->write('创建失败视频任务记录异常: ' . $e->getMessage());
             return null;
         }
+    }
+
+    /**
+     * 人设内容记录「重新生成」：失败占位任务没有 clip_id/素材，不能直接丢给闪剪。
+     * 按当前人设合成配置把缺失字段补齐，仍保持 status=失败，由 retryFailedGenerate 改待处理。
+     */
+    public static function hydrateFailedAutoTask(ShanjianVideoTask $task): void
+    {
+        $taskType = (int)$task->shanjian_type;
+        $userId = (int)$task->user_id;
+        $personaId = (int)$task->persona_id;
+        $deviceCode = (string)$task->device_code;
+        if ($personaId <= 0) {
+            throw new \Exception('任务未绑定人设，无法重新生成');
+        }
+
+        $persona = AiPersona::where('id', $personaId)->findOrEmpty();
+        if ($persona->isEmpty()) {
+            throw new \Exception('人设不存在或已删除');
+        }
+        $device = CloudSvDevice::resolve($deviceCode);
+        if ($device->isEmpty()) {
+            throw new \Exception('设备不存在');
+        }
+
+        $config = AiPersonaSynthesisConfig::where('persona_id', $personaId)
+            ->where('user_id', $userId)
+            ->findOrEmpty();
+
+        $extra = is_array($task->extra) ? $task->extra : [];
+        $needClip = trim((string)$task->clip_id) === '';
+        $needMaterial = !self::taskHasUsableMaterial($task);
+        $needCopy = self::isFailedPlaceholderCopy((string)$task->title, (string)$task->msg);
+        $needVoice = $taskType !== 4 && trim((string)$task->voice_id) === '';
+        $needAnchor = $taskType === 1 && trim((string)$task->anchor_id) === '';
+
+        if ($needClip) {
+            $task->clip_id = SynthesisTemplateConfigService::pickTemplateId(
+                $config->isEmpty() ? [] : ($config->template_config ?? []),
+                $taskType,
+                1
+            );
+        }
+
+        if ($needAnchor || ($taskType === 1 && $needVoice)) {
+            $avatar = self::selectPersonaDigitalAvatarForAutoTask($personaId, $userId);
+            if (empty($avatar)) {
+                throw new \Exception('人设未绑定数字人形象，无法重新生成数字人口播');
+            }
+            if ($needAnchor) {
+                $task->anchor_id = (string)($avatar['third_avatar_id'] ?? '');
+            }
+            if ($needVoice && trim((string)($avatar['third_voice_id'] ?? '')) !== '') {
+                $task->voice_id = (string)$avatar['third_voice_id'];
+                $needVoice = false;
+            }
+            if (trim((string)$task->pic) === '' && !empty($avatar['cover_url'])) {
+                $task->pic = (string)$avatar['cover_url'];
+            }
+        }
+
+        if ($needVoice) {
+            $voiceId = self::selectPersonaDigitalVoiceForAutoTask($personaId, $userId, $taskType, true);
+            if ($voiceId === '') {
+                $voiceId = self::selectPersonaDigitalVoiceForAutoTask($personaId, $userId, $taskType, false);
+            }
+            if ($voiceId === '') {
+                throw new \Exception('人设未绑定音色，无法重新生成');
+            }
+            $task->voice_id = $voiceId;
+        }
+
+        if ($needCopy) {
+            $keywords = \app\api\logic\aiPersona\VideoSynthesis::buildCozeKeywords(
+                $deviceCode,
+                $userId,
+                $personaId,
+                (int)($persona->persona_type ?? 0)
+            );
+            $sn = match ($taskType) {
+                1 => 5,
+                4 => 2,
+                default => 3,
+            };
+            $copyResult = AutoDeviceSettingLogic::copywriting([
+                'sn' => $sn,
+                'number' => 1,
+                'length' => $taskType === 1 ? 100 : 80,
+                'keywords' => $keywords,
+            ], $userId, 6);
+            $msg = self::firstCopywritingText($copyResult);
+            if ($msg === '') {
+                throw new \Exception('文案重新生成失败，请稍后重试');
+            }
+            $titleResult = AutoDeviceSettingLogic::copywriting([
+                'sn' => 8,
+                'number' => 1,
+                'length' => 15,
+                'keywords' => $msg,
+            ], $userId, 6);
+            $title = VideoTitleSanitizer::one(self::firstCopywritingText($titleResult));
+            if ($title === '') {
+                $title = mb_substr($msg, 0, 25);
+            }
+            $task->msg = $msg;
+            $task->title = $title;
+        }
+
+        $msg = trim((string)$task->msg);
+        $title = trim((string)$task->title);
+        $typeName = self::getShanjianTypeName($taskType);
+        $namePrefix = (int)$task->wechat_type === 1 ? '朋友圈' : '社媒平台';
+        if ($title !== '' && mb_strpos($title, '生成失败') === false) {
+            $task->name = $namePrefix . '-' . mb_substr($title, 0, 8) . '-' . date('YmdHis') . '-' . $typeName;
+        }
+
+        $formattedMaterials = [];
+        if ($needMaterial) {
+            $selected = self::selectMaterialsForFailedAutoTask(
+                $device,
+                $persona,
+                $config,
+                $taskType,
+                $deviceCode,
+                $msg,
+                (int)$task->wechat_type
+            );
+            if ($selected === []) {
+                throw new \Exception('人设下无可用素材，请先补充素材后再重新生成');
+            }
+            $materialLogs = [];
+            foreach ($selected as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                $isVideo = (($item['type'] ?? '') === 'video')
+                    || (int)($item['material_type'] ?? 0) === 1;
+                $fileUrl = trim((string)($item['fileUrl'] ?? $item['file_url'] ?? ''));
+                if ($fileUrl === '') {
+                    continue;
+                }
+                $formattedMaterials[] = [
+                    'type' => $isVideo ? 'video' : 'image',
+                    'fileUrl' => FileService::getFileUrl($fileUrl),
+                    'duration' => $isVideo ? (int)max(0, (float)($item['duration'] ?? 0)) : 2,
+                ];
+                if (!empty($item['id'])) {
+                    $materialLogs[] = [
+                        'material_id' => (int)$item['id'],
+                        'user_id' => $userId,
+                        'persona_id' => $personaId,
+                        'task_id' => (int)$task->id,
+                        'use_scene' => 1,
+                        'use_status' => 0,
+                        'create_time' => time(),
+                        'update_time' => time(),
+                    ];
+                }
+                if (trim((string)$task->pic) === '') {
+                    $task->pic = (string)($item['thumbnail_url'] ?? $item['cover'] ?? '');
+                }
+            }
+            if ($formattedMaterials === []) {
+                throw new \Exception('人设下无可用素材，请先补充素材后再重新生成');
+            }
+            $task->material = $formattedMaterials;
+            if ($materialLogs !== []) {
+                MaterialUseLog::insertAll($materialLogs);
+            }
+        }
+
+        $taskMusic = $config->isEmpty()
+            ? ['url' => self::resolveSystemMusicUrl(), 'volume' => AiPersonaSynthesisConfig::MUSIC_VOLUME_DEFAULT]
+            : self::resolveMusicForTask($config, $personaId, $taskType);
+        if (trim((string)$task->music_url) === '') {
+            $task->music_url = (string)$taskMusic['url'];
+        }
+        $extra['volume'] = AiPersonaSynthesisConfig::normalizeMusicVolume($taskMusic['volume'] ?? AiPersonaSynthesisConfig::MUSIC_VOLUME_DEFAULT);
+        $extra['speed_ratio'] = $config->isEmpty()
+            ? AiPersonaSynthesisConfig::SPEECH_RATE_DEFAULT
+            : AiPersonaSynthesisConfig::resolveTypeSpeechRate($config, $taskType);
+        $extra['material_use_mode'] = ShanjianVideoSettingLogic::resolvePersonaMaterialUseMode($personaId);
+        $task->extra = $extra;
+
+        if (!(int)$task->visual_material_source) {
+            $task->visual_material_source = ShanjianVideoSettingLogic::resolveVisualMaterialSource($config);
+        }
+        if (trim((string)$task->pic) !== '' && (int)$task->thumb_status === 0) {
+            $cover = self::resolveManualCoverByConfig($config->isEmpty() ? null : $config, (string)$task->pic);
+            $task->pic = $cover['pic'] ?: $task->pic;
+            $task->thumb_status = (int)($cover['thumb_status'] ?? 4);
+        }
+
+        $task->update_time = time();
+        $task->save();
+
+        $settingId = (int)$task->video_setting_id;
+        if ($settingId > 0) {
+            $setting = ShanjianVideoSetting::where('id', $settingId)->find();
+            if ($setting) {
+                $settingData = [
+                    'name' => (string)$task->name,
+                    'voice' => (string)$task->voice_id,
+                    'update_time' => time(),
+                ];
+                if ($formattedMaterials !== []) {
+                    $settingData['material'] = json_encode($formattedMaterials, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                }
+                if ($title !== '' || $msg !== '') {
+                    $settingData['copywriting'] = json_encode([
+                        ['title' => $title, 'content' => $msg],
+                    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                }
+                $setting->save($settingData);
+            }
+        }
+
+        Log::channel('shanjiannotice')->write('retry_hydrate 失败占位任务已补齐参数' . json_encode([
+            'id' => (int)$task->id,
+            'shanjian_type' => $taskType,
+            'clip_id' => (string)$task->clip_id,
+            'material_count' => is_array($task->material) ? count($task->material) : 0,
+            'need_clip' => $needClip ? 1 : 0,
+            'need_material' => $needMaterial ? 1 : 0,
+            'need_copy' => $needCopy ? 1 : 0,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    }
+
+    private static function isFailedPlaceholderCopy(string $title, string $msg): bool
+    {
+        $title = trim($title);
+        $msg = trim($msg);
+        if ($msg === '') {
+            return true;
+        }
+        return $title === '' || mb_strpos($title, '生成失败') !== false;
+    }
+
+    /**
+     * 取文案/标题正文。高级文案 sn≠0 中台常回字符串，用 content[0] 会变成第一个字节，写入 name 触发 MySQL 1366。
+     *
+     * @param mixed $result
+     */
+    public static function firstCopywritingText($result): string
+    {
+        $content = is_array($result) ? ($result['content'] ?? '') : $result;
+        if (is_array($content)) {
+            $first = $content[0] ?? $content['0'] ?? '';
+            if (is_array($first)) {
+                $first = $first['content'] ?? $first['title'] ?? '';
+            }
+            return trim((string)$first);
+        }
+        return trim((string)$content);
+    }
+
+    private static function taskHasUsableMaterial(ShanjianVideoTask $task): bool
+    {
+        $material = is_array($task->material) ? $task->material : [];
+        foreach ($material as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $fileUrl = trim((string)($item['fileUrl'] ?? $item['file_url'] ?? $item['url'] ?? ''));
+            if ($fileUrl !== '' && $fileUrl !== '0') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static function selectMaterialsForFailedAutoTask(
+        $device,
+        $persona,
+        $config,
+        int $taskType,
+        string $deviceCode,
+        string $copyText,
+        int $wechatType = 0
+    ): array {
+        $useMode = ShanjianVideoSettingLogic::resolvePersonaMaterialUseMode((int)($persona->id ?? 0));
+        $groupedData = $wechatType === 1
+            ? self::loadCircleMaterialsForFailedAutoTask($device, $persona, $useMode)
+            : self::getMaterialsForImitation($device, $useMode);
+
+        $materialGroup = self::applyTypeMaterialGroups($groupedData, $config, $taskType);
+        $typeVideos = $materialGroup['grouped']['videos'] ?? [];
+        $typeImages = $materialGroup['grouped']['images'] ?? [];
+        if ($materialGroup['active'] && $typeVideos === [] && $typeImages === []) {
+            throw new \Exception(self::MATERIAL_GROUP_EMPTY_REMARK);
+        }
+
+        $visualSource = ShanjianVideoSettingLogic::resolveVisualMaterialSource($config);
+        $squareEnabled = !$materialGroup['active']
+            && $visualSource === AiPersonaSynthesisConfig::VISUAL_MATERIAL_SOURCE_SQUARE;
+        $aiMaterialsEnabled = !$materialGroup['active']
+            && ShanjianVideoSettingLogic::canUseAiMaterials($taskType, $visualSource);
+
+        $singleShot = $taskType === AiPersonaSynthesisConfig::GENERATION_TYPE_NEWS
+            && !$config->isEmpty()
+            && AiPersonaSynthesisConfig::resolveTypeSingleShot($config, AiPersonaSynthesisConfig::GENERATION_TYPE_NEWS);
+
+        if ($singleShot) {
+            $singleShotVideos = $typeVideos;
+            if ($squareEnabled) {
+                $publicGrouped = SquareAssetService::publicGrouped(
+                    (int)$device->user_id,
+                    (int)$persona->id,
+                    SquareAssetService::normalizeGroupIds($config->square_group_ids ?? [])
+                );
+                $singleShotVideos = self::mergeSingleShotVideos($singleShotVideos, $publicGrouped['videos'] ?? []);
+            }
+            $pick = self::resolveSingleShotNewsPick(
+                $singleShotVideos,
+                self::getNewsMixcutDuration($config),
+                (int)$persona->id
+            );
+            if (($pick['picked'] ?? []) === []) {
+                throw new \Exception(self::singleShotFailureRemark((int)($pick['available'] ?? 0)));
+            }
+            $selected = [$pick['picked']];
+        } elseif ($squareEnabled) {
+            $selected = self::selectMaterialsForLibraryAndSquare(
+                $typeVideos,
+                $typeImages,
+                $taskType,
+                $deviceCode,
+                $config
+            );
+        } elseif ($aiMaterialsEnabled) {
+            $selected = self::selectMaterialsForTaskTypeAndVisualMaterialSource(
+                $typeVideos,
+                $typeImages,
+                $taskType,
+                $deviceCode,
+                $config,
+                $copyText
+            );
+        } else {
+            $selected = self::selectMaterialsForTaskType(
+                $typeVideos,
+                $typeImages,
+                $taskType,
+                $deviceCode,
+                (int)$persona->id
+            );
+        }
+
+        return self::trimMaterialsByDuration(is_array($selected) ? $selected : []);
+    }
+
+    /** 朋友圈失败占位：对齐 VideoSynthesis 的 is_wechat / keep_original 口径 */
+    private static function loadCircleMaterialsForFailedAutoTask($device, $persona, int $useMode): array
+    {
+        $isOriginalMode = $useMode === ShanjianVideoSettingLogic::MATERIAL_USE_MODE_ORIGINAL;
+        $keepOriginal = $isOriginalMode
+            ? MaterialModel::KEEP_ORIGINAL_YES
+            : MaterialModel::KEEP_ORIGINAL_NO;
+        $isWechatMaterial = ($isOriginalMode || (int)($persona->wechat_publish_mode ?? 0) === 3) ? 0 : 1;
+
+        $all = MaterialModel::where('persona_id', (int)$device->persona_id)
+            ->where('use_status', 1)
+            ->where('is_wechat', $isWechatMaterial)
+            ->where('publish_mode', 1)
+            ->where('keep_original', $keepOriginal)
+            ->whereIn('material_type', [MaterialModel::MATERIAL_TYPE_VIDEO, MaterialModel::MATERIAL_TYPE_IMAGE])
+            ->select()
+            ->toArray();
+
+        $res = ['videos' => [], 'images' => []];
+        foreach ($all as $item) {
+            if ((int)$item['material_type'] === MaterialModel::MATERIAL_TYPE_VIDEO) {
+                $res['videos'][] = $item;
+            } elseif ((int)$item['material_type'] === MaterialModel::MATERIAL_TYPE_IMAGE) {
+                $res['images'][] = $item;
+            }
+        }
+        return $res;
     }
 
     protected static function getNextTaskType($deviceCode, $personaId, $config)

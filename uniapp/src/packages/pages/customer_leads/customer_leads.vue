@@ -567,7 +567,7 @@ function normalizeWechatStatus(status: unknown, wechat: string) {
 
     const value = String(status || "");
     const statusTextMap: Record<string, string> = {
-        recognized: "已验证",
+        recognized: "",
         unrecognized: "待验证",
         added: "已添加",
         passed: "已添加",
@@ -577,10 +577,11 @@ function normalizeWechatStatus(status: unknown, wechat: string) {
         replied: "已回复",
     };
     const isAdded = ["added", "passed", "success", "1"].includes(value);
+    const wxStatusText = statusTextMap[value] || (isAdded ? "已添加" : "待验证");
 
     return {
         wxStatus: isAdded ? "added" : "pending",
-        wxStatusText: statusTextMap[value] || (isAdded ? "已添加" : "待验证"),
+        wxStatusText: wxStatusText === "已验证" ? "" : wxStatusText,
     } as Pick<Customer, "wxStatus" | "wxStatusText">;
 }
 

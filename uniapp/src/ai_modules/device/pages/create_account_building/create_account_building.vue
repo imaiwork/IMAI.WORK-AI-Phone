@@ -8,7 +8,7 @@
                         :show-device="false"
                         :show-accounts="true"
                         :current-frequency="currentFrequency"
-                        :platform-types="[AppTypeEnum.XHS, AppTypeEnum.DOUYIN, AppTypeEnum.KUAISHOU]"
+                        :platform-types="[AppTypeEnum.DOUYIN, AppTypeEnum.KUAISHOU]"
                         @change-frequency="currentFrequency = $event" />
                     <view class="mt-[50rpx]" v-if="taskErrorMsg">
                         <view class="font-medium">任务冲突：</view>

@@ -120,6 +120,7 @@ class DeviceValidate extends BaseValidate
             DeviceEnum::AUTO_TASK_SCENE_VIRAL_REWRITER,
             DeviceEnum::AUTO_TASK_SCENE_PRECISE_CLUES,
             DeviceEnum::AUTO_TASK_SCENE_DY_SEARCH,
+            DeviceEnum::AUTO_TASK_SCENE_DY_COMMENT_LEADS,
         ];
 
         return in_array($source, $allowScenes, true) ? true : '任务类型错误';

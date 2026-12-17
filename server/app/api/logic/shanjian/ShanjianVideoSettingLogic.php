@@ -3059,6 +3059,8 @@ class ShanjianVideoSettingLogic extends ApiLogic
             $unfinished = [
                 ShanjianVideoTask::STATUS_PENDING,
                 ShanjianVideoTask::STATUS_PROCESSING,
+                // -1 是等 TTS 的占位任务，同样是"用户看到生成中"的卡单来源
+                -1,
             ];
             $settingIds = ShanjianVideoTask::whereIn('status', $unfinished)
                 ->where('create_time', '<=', strtotime('-' . self::CLOSE_AGE_MINUTES . ' minutes'))
@@ -3106,16 +3108,27 @@ class ShanjianVideoSettingLogic extends ApiLogic
             // 获取需要标记为失败的子任务（用于后续退费）
             // 加行锁:notify 回调同样 lock(true) 该行,保证 SELECT→UPDATE→退费期间状态不会被并发翻成 SUCCESS,
             // 否则会出现"视频已交付却被全额退费"
-            // 只收口过了 1440 分钟横线的子任务:父设置终态后重新提交的重试任务还在回调/轮询窗口内,
-            // 收口会把正在跑的活任务误杀;它们真挂了下一轮再由 checkOrphanTasks() 接走。
-            $failedTasks = ShanjianVideoTask::where('video_setting_id', $settingId)
+            // 超时年龄按 max(create_time, extra.dispatch_at) 算:重新生成会复用老行(create_time 不变),
+            // 只看 create_time 会把刚重新下发的重试任务误杀。
+            // 只要还有一条在途子任务没到年龄线,整单暂缓收口——重试任务还在回调/轮询窗口内,
+            // 等它跑完或同样超龄后下一轮再接走。
+            $cutoff = strtotime('-' . self::CLOSE_AGE_MINUTES . ' minutes');
+            $unfinishedTasks = ShanjianVideoTask::where('video_setting_id', $settingId)
                 ->whereIn('status', [
                     ShanjianVideoTask::STATUS_PENDING,
                     ShanjianVideoTask::STATUS_PROCESSING,
+                    -1,
                 ])
-                ->where('create_time', '<=', strtotime('-' . self::CLOSE_AGE_MINUTES . ' minutes'))
                 ->lock(true)
                 ->select();
+            $failedTasks = [];
+            foreach ($unfinishedTasks as $task) {
+                if (!self::taskReachedCloseAge($task, $cutoff)) {
+                    Db::commit();
+                    return;
+                }
+                $failedTasks[] = $task;
+            }
             $failedTaskIds = [];
             foreach ($failedTasks as $task) {
                 $failedTaskIds[] = (int)$task->id;
@@ -3127,6 +3140,7 @@ class ShanjianVideoSettingLogic extends ApiLogic
                     ->whereIn('status', [
                         ShanjianVideoTask::STATUS_PENDING,
                         ShanjianVideoTask::STATUS_PROCESSING,
+                        -1,
                     ])
                     ->update([
                         'status' => ShanjianVideoTask::STATUS_FAILED,
@@ -3225,6 +3239,22 @@ class ShanjianVideoSettingLogic extends ApiLogic
                 '[' . $tag . '失败] setting_id=' . ($item->id ?? 0) . ' err=' . $e->getMessage()
             );
         }
+    }
+
+    /**
+     * 子任务是否已过收口年龄线:以 create_time 与 extra.dispatch_at 的较晚者为准。
+     * 重新生成复用老行时 create_time 不变,dispatch_at 记录最近一次下发,
+     * 只看 create_time 会把刚提交的重试任务当成僵尸误杀。
+     */
+    private static function taskReachedCloseAge(ShanjianVideoTask $task, int $cutoff): bool
+    {
+        $createdAt = strtotime((string)$task->create_time) ?: 0;
+        $extra = $task->extra;
+        if (is_string($extra)) {
+            $extra = json_decode($extra, true) ?: [];
+        }
+        $dispatchedAt = is_array($extra) ? (int)($extra['dispatch_at'] ?? 0) : 0;
+        return max($createdAt, $dispatchedAt) <= $cutoff;
     }
 
     /**

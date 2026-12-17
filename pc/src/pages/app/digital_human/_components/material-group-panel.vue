@@ -132,6 +132,7 @@
                                         </button>
                                     </template>
                                     <material-menu-content
+                                        show-square
                                         @action="handleMaterialAction($event as MaterialAction, group.id)" />
                                 </ElPopover>
                                 <button
@@ -244,6 +245,12 @@
         :limit="9"
         @select="handleSelectMaterial"
         @close="showChooseMaterial = false" />
+    <choose-square
+        v-if="showChooseSquare"
+        ref="chooseSquareRef"
+        :limit="9"
+        @select="handleSelectMaterial"
+        @close="showChooseSquare = false" />
     <preview-video v-if="showVideoPreview" ref="videoPreviewPlayerRef" @close="showVideoPreview = false" />
     <ElImageViewer v-if="showImagePreview" :url-list="[imagePreviewUrl]" @close="showImagePreview = false" />
 </template>
@@ -254,6 +261,7 @@ import { useMaterial } from "@/pages/app/digital_human/_hooks/useMaterial";
 import { getValidUploadFileData } from "@/pages/app/digital_human/_hooks/useUpload";
 import ChooseHistory from "@/pages/app/digital_human/_components/choose-history.vue";
 import ChooseMaterial from "@/pages/app/digital_human/_components/choose-material.vue";
+import ChooseSquare from "@/pages/app/digital_human/_components/choose-square.vue";
 import MaterialMenuContent from "@/pages/app/digital_human/_components/material-menu-content.vue";
 import MaterialDurationBar from "@/pages/app/digital_human/_components/material-duration-bar.vue";
 
@@ -271,7 +279,7 @@ export interface MaterialGroup {
 }
 type MaterialAction =
     | { type: "upload-image" | "upload-video"; event: any }
-    | { type: "library-image" | "library-video" | "history" };
+    | { type: "library-image" | "library-video" | "history" | "square" };
 
 const props = defineProps<{
     modelValue: MaterialGroup[];
@@ -456,6 +464,8 @@ const chooseHistoryType = ref<"image" | "video" | "all">("all");
 const showChooseMaterial = ref(false);
 const chooseMaterialRef = shallowRef<InstanceType<typeof ChooseMaterial>>();
 const chooseMaterialType = ref<"image" | "video">("image");
+const showChooseSquare = ref(false);
+const chooseSquareRef = shallowRef<InstanceType<typeof ChooseSquare>>();
 const activeGroupId = ref<string | null>(null);
 
 // ──────────────────────────────────────────────────────────────
@@ -491,6 +501,10 @@ const handleMaterialAction = async (action: MaterialAction, groupId: string) => 
         showChooseMaterial.value = true;
         await nextTick();
         chooseMaterialRef.value?.open();
+    } else if (action.type === "square") {
+        showChooseSquare.value = true;
+        await nextTick();
+        chooseSquareRef.value?.open();
     } else if (action.type === "history") {
         showChooseHistory.value = true;
         await nextTick();

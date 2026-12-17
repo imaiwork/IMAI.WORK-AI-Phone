@@ -463,6 +463,9 @@ class DeviceAutoTaskScheduler extends Command
                 case DeviceEnum::TASK_TYPE_DY_SEARCH:
                     $this->executeDySearchTask($task, $output);
                     break;
+                case DeviceEnum::TASK_TYPE_DY_COMMENT_LEADS:
+                    $this->executeDyCommentLeadsTask($task, $output);
+                    break;
                 default:
                     throw new \Exception("未知的任务类型: {$task->task_type}");
             }
@@ -561,6 +564,9 @@ class DeviceAutoTaskScheduler extends Command
                 case DeviceEnum::TASK_TYPE_DY_SEARCH:
                     $this->executeDySearchCompletedTask($task, $output);
                     break;
+                case DeviceEnum::TASK_TYPE_DY_COMMENT_LEADS:
+                    $this->executeDyCommentLeadsCompletedTask($task, $output);
+                    break;
                 default:
                     throw new \Exception("未知的任务类型: {$task->task_type}");
             }
@@ -651,6 +657,57 @@ class DeviceAutoTaskScheduler extends Command
             ], $this->noticeType);
         });
         $this->setTaskLog("抖音获客任务执行中: ID={$task->id}, 设备={$task->device_code}");
+    }
+
+    protected function executeDyCommentLeadsTask(SvDeviceTask $task, Output $output)
+    {
+        if ($this->isDev) {
+            $output->writeln("执行抖音评论区获客任务 - 设备: {$task->device_code}");
+        }
+        self::dyCommentLeadsTask($task, $output, function ($result) use ($task) {
+            $task->status = $result['status'];
+            $task->remark = $result['remark'];
+            $task->update_time = time();
+            $task->save();
+            $this->updateDeviceStatus($task->device_code, DeviceEnum::DEVICE_STATUS_WORKING);
+            ApiLogic::sendNotice([
+                'userId' => $task->user_id,
+                'startTime' => $task->start_time_str,
+                'endTime' => $task->end_time_str,
+                'content' => $task->task_name,
+                'status' => $task->status,
+                'autoType' => $task->auto_type,
+            ], $this->noticeType);
+        });
+        $this->setTaskLog("抖音评论区获客任务执行中: ID={$task->id}, 设备={$task->device_code}");
+    }
+
+    protected function executeDyCommentLeadsCompletedTask(SvDeviceTask $task, Output $output)
+    {
+        if ($task->end_time < time()) {
+            $task->status = DeviceEnum::TASK_STATUS_FINISHED;
+            $task->remark = '任务完成';
+            $task->update_time = time();
+            $task->save();
+            \app\common\model\sv\SvLeadScrapingSettingAccount::where('id', (int)$task->sub_task_id)
+                ->where('task_type', DeviceEnum::AUTO_TASK_SCENE_DY_COMMENT_LEADS)
+                ->update([
+                    'status' => DeviceEnum::TASK_STATUS_FINISHED,
+                    'update_time' => time(),
+                ]);
+            $this->updateDeviceStatus($task->device_code, DeviceEnum::DEVICE_STATUS_ONLINE);
+            ApiLogic::sendNotice([
+                'userId' => $task->user_id,
+                'startTime' => $task->start_time_str,
+                'endTime' => $task->end_time_str,
+                'content' => $task->task_name,
+                'status' => $task->status,
+                'autoType' => $task->auto_type,
+            ], $this->noticeType);
+            $this->setTaskLog("抖音评论区获客任务完成: ID={$task->id}, 设备={$task->device_code}");
+        } else {
+            $this->updateDeviceStatus($task->device_code, DeviceEnum::DEVICE_STATUS_WORKING);
+        }
     }
 
     protected function executeDySearchCompletedTask(SvDeviceTask $task, Output $output)

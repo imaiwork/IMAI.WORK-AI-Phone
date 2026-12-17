@@ -9,6 +9,7 @@ use app\common\model\kb\KbKnow;
 use app\common\model\kb\KbRobot;
 use app\common\model\knowledge\Knowledge;
 use app\common\service\ConfigService;
+use app\common\service\CopyGuard;
 use app\common\service\FileService;
 use app\common\service\MemberService;
 use app\common\service\ToolsService;
@@ -117,7 +118,7 @@ class PersonaAgentProvisionService
                 $robotEdit = self::buildRobotEditData(
                     $robotId,
                     self::buildAgentName($personaName, $scene, (string)($params['Model'] ?? '')),
-                    (string)($res[$scene['key']] ?? ''),
+                    CopyGuard::appendToKeywords(CopyGuard::sanitizeText((string)($res[$scene['key']] ?? ''))),
                     $modelPair,
                     $existing
                 );

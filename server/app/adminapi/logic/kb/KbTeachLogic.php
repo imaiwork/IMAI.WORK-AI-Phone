@@ -14,6 +14,7 @@ use app\common\model\kb\KbKnowQa;
 use app\common\model\kb\KbKnowTeam;
 use app\common\model\kb\KbKnowTestRecord;
 use app\common\pgsql\KbEmbedding;
+use app\common\service\chat\ChatModelsService;
 use app\common\service\FileService;
 use app\common\service\recall\RecallKnow;
 use app\common\service\recall\RecallUtils;
@@ -426,6 +427,26 @@ class KbTeachLogic extends BaseLogic
                     throw new Exception('训练模型已下架,无法再训练!');
                 }
             } else {
+                // 知识库文档/QA拆分模型已下架时回落到业务默认模型，避免历史脏数据阻断训练
+                $resolved = ChatModelsService::resolveUsableChatModel(
+                    (int)$know['documents_model_id'],
+                    (int)$know['documents_model_sub_id']
+                );
+                if (empty($resolved)) {
+                    throw new Exception('QA拆分模型已被下架!');
+                }
+                if (!empty($resolved['fallback'])) {
+                    \think\facade\Log::warning('知识库QA拆分模型不可用，已回落默认模型', [
+                        'know_id' => (int)$know['id'],
+                        'old_model_id' => (int)$know['documents_model_id'],
+                        'old_model_sub_id' => (int)$know['documents_model_sub_id'],
+                        'new_model_id' => $resolved['model_id'],
+                        'new_model_sub_id' => $resolved['model_sub_id'],
+                    ]);
+                }
+                $know['documents_model_id']     = $resolved['model_id'];
+                $know['documents_model_sub_id'] = $resolved['model_sub_id'];
+
                 // 验证主模型
                 $mainModel = (new Models())->where(['type' => ChatEnum::MODEL_TYPE_CHAT, 'id' => $know['documents_model_id']])->findOrEmpty();
                 if ($mainModel->isEmpty() || !$mainModel->is_enable) {

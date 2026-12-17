@@ -34,6 +34,8 @@ class DeviceEnum
     const TASK_TYPE_PRECISE_CLUES = 17; // 精准获客任务
     const TASK_TYPE_DY_SEARCH = 18; // 抖音获客
     const TASK_TYPE_DY_SEARCH_WECHAT = 19; // 抖音获客加微
+    const TASK_TYPE_DY_COMMENT_LEADS = 20; // 抖音评论区获客
+    const TASK_TYPE_DY_COMMENT_LEADS_WECHAT = 29; // 抖音评论区获客加微
 
     # 自动化任务类型
     const AUTO_TYPE_CLUES = 21; // 获客
@@ -88,6 +90,8 @@ class DeviceEnum
     const TASK_SOURCE_PRECISE_CLUES = 17; // 精准获客任务
     const TASK_SOURCE_DY_SEARCH = 18; // 抖音获客
     const TASK_SOURCE_DY_SEARCH_WECHAT = 19; // 抖音获客加微
+    const TASK_SOURCE_DY_COMMENT_LEADS = 20; // 抖音评论区获客
+    const TASK_SOURCE_DY_COMMENT_LEADS_WECHAT = 29; // 抖音评论区获客加微
 
 
 
@@ -108,6 +112,7 @@ class DeviceEnum
     const TASK_COMMENT_TO_COMMENT = 101; // 评论区评论
     const TASK_COMMENT_TO_MSG = 102; // 评论区私信
     const TASK_COMMENT_TO_MARK_CLUE = 103; // 评论区留痕获客
+    const TASK_DY_COMMENT_LEADS = 1013; // 抖音评论区获客
 
     const TASK_SAME_CITY_EXPOSURE = 1001; //同城曝光任务
     const TASK_SAME_CITY_CUTOFF = 1002; //同城截流任务
@@ -157,6 +162,8 @@ class DeviceEnum
     const AUTO_TASK_SCENE_PRECISE_CLUES = 17; // 精准获客任务
     const AUTO_TASK_SCENE_DY_SEARCH = 18; // 抖音获客
     const AUTO_TASK_SCENE_DY_SEARCH_WECHAT = 19; // 抖音获客加微
+    const AUTO_TASK_SCENE_DY_COMMENT_LEADS = 20; // 抖音评论区获客
+    const AUTO_TASK_SCENE_DY_COMMENT_LEADS_WECHAT = 29; // 抖音评论区获客加微
 
 
 
@@ -236,6 +243,8 @@ class DeviceEnum
             17 => '精准获客',
             18 => '抖音获客',
             19 => '抖音获客加微',
+            20 => '抖音评论区获客',
+            29 => '抖音评论区获客加微',
 
             21 => '获客',
             22 => '发布',
@@ -262,6 +271,7 @@ class DeviceEnum
         return in_array((int)$source, [
             self::TASK_SOURCE_WECHAT_RPA,
             self::TASK_SOURCE_DY_SEARCH_WECHAT,
+            self::TASK_SOURCE_DY_COMMENT_LEADS_WECHAT,
         ], true);
     }
 
@@ -303,6 +313,8 @@ class DeviceEnum
             17 => '精准获客',
             18 => '抖音获客',
             19 => '抖音获客加微',
+            20 => '抖音评论区获客',
+            29 => '抖音评论区获客加微',
             25 => '微信加v',
         ];
         if ($flag) {

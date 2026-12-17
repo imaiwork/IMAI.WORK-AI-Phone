@@ -617,8 +617,13 @@ trait AichatTrait
                         'response' => $response
                     ])->log();
                 } else {
-                    if (isset($response['choices'][0]) && !empty($response['choices'][0])) {
-                        $reply =  $response['choices'][0]['message']['content'];
+                    $extracted = \app\api\logic\KnowledgeLogic::extractChatContent($response);
+                    if ($extracted !== '') {
+                        $reply = $extracted;
+                    } else {
+                        $this->withChannel('wechat_socket')->withLevel('msg')->withTitle('知识库回复无正文')->withContext([
+                            'response' => is_array($response) ? array_keys($response) : $response
+                        ])->log();
                     }
                     if (is_array($response) && isset($response['kb_annex']) && is_array($response['kb_annex'])) {
                         $kbAnnex = $response['kb_annex'];

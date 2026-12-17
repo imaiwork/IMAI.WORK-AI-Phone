@@ -13,6 +13,7 @@ use app\common\model\sora\SoraVideoSetting;
 use app\common\model\sora\SoraVideoTask;
 use app\common\model\user\User;
 use app\common\model\user\UserAuth;
+use app\common\service\CopyGuard;
 use app\common\service\copywriting\VideoPromptService;
 use think\facade\Db;
 use think\facade\Log;
@@ -472,9 +473,10 @@ class SoraVideoSettingLogic extends ApiLogic
 
     public static function copywriting(array $params)
     {
-        $message = '创作一段适合SORA生成视频的文案，你只需要回答生成的文案内容，视频描述如下：' . $params['keywords'];
+        $keywords = CopyGuard::appendToKeywords((string)($params['keywords'] ?? ''));
+        $message = '创作一段适合SORA生成视频的文案，你只需要回答生成的文案内容，视频描述如下：' . $keywords;
         $number  = $params['number'] ?? 1;
-        if (empty($message) || empty($number)) {
+        if (empty($keywords) || empty($number)) {
             message('参数错误');
         }
 
@@ -488,7 +490,7 @@ class SoraVideoSettingLogic extends ApiLogic
         $result = self::requestUrl($request, $scene, self::$uid, $taskId);
         Log::channel('sora')->write('扣费请求返回' . json_encode($result));
         if (!empty($result) && isset($result['data']['message'])) {
-            self::$returnData = ['message' => $result['data']['message']];
+            self::$returnData = ['message' => CopyGuard::sanitizeText((string)$result['data']['message'])];
             return true;
         }
         Log::channel('sora')->write('生成文案失败' . json_encode($result));

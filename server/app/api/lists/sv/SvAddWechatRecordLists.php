@@ -11,6 +11,7 @@ use app\common\model\sv\SvAccount;
 use app\common\model\sv\SvCrawlingTask;
 use app\common\model\sv\SvDevice;
 use app\common\model\sv\SvDySearchTask;
+use app\common\model\sv\SvLeadScrapingSetting;
 
 /**
  * 列表
@@ -71,8 +72,11 @@ class SvAddWechatRecordLists extends BaseApiDataLists implements ListsSearchInte
                 $item['device_model'] = SvDevice::where('device_code', $item['device_code'])->value('device_model');
                 $item['channel_name'] = self::channelName((int)$item['channel']);
                 $item['device_name'] = SvDevice::where('device_code', $item['device_code'])->value('device_name');
+                $dyCommentLeadsTaskId = (int)($item['dy_comment_leads_task_id'] ?? 0);
                 $dySearchTaskId = (int)($item['dy_search_task_id'] ?? 0);
-                if ($dySearchTaskId > 0) {
+                if ($dyCommentLeadsTaskId > 0) {
+                    $item['task_name'] = (string)(SvLeadScrapingSetting::where('id', $dyCommentLeadsTaskId)->value('name') ?? '');
+                } elseif ($dySearchTaskId > 0) {
                     $item['task_name'] = (string)(SvDySearchTask::where('id', $dySearchTaskId)->value('name') ?? '');
                 } else {
                     $item['task_name'] = SvCrawlingTask::where('id', $item['crawling_task_id'])->value('name') ?? '私信接管任务';
@@ -121,7 +125,7 @@ class SvAddWechatRecordLists extends BaseApiDataLists implements ListsSearchInte
 
     /**
      * 线索来源与列表展示规则一致，列表和总数共用。
-     * crawling：视频号获客；dy_search：抖音搜寻获客；ch_{channel}_ex_{exec}：两个任务 ID 都为 0。
+     * crawling：视频号获客；dy_search：抖音搜寻获客；dy_comment_leads：抖音评论区获客；ch_{channel}_ex_{exec}：任务 ID 都为 0。
      */
     private function applyLeadSourceFilter($query): void
     {
@@ -134,6 +138,10 @@ class SvAddWechatRecordLists extends BaseApiDataLists implements ListsSearchInte
             $query->whereRaw('IFNULL(crawling_task_id, 0) = 0 AND IFNULL(dy_search_task_id, 0) > 0');
             return;
         }
+        if ($leadSource === 'dy_comment_leads') {
+            $query->whereRaw('IFNULL(crawling_task_id, 0) = 0 AND IFNULL(dy_comment_leads_task_id, 0) > 0');
+            return;
+        }
         if (!preg_match('/^ch_(\d+)_ex_(\d+)$/', $leadSource, $matches)) {
             return;
         }
@@ -142,7 +150,7 @@ class SvAddWechatRecordLists extends BaseApiDataLists implements ListsSearchInte
         if (!in_array($channel, [1, 2, 3, 4, 5], true) || !in_array($execType, [1, 2, 3], true)) {
             return;
         }
-        $query->whereRaw('IFNULL(crawling_task_id, 0) = 0 AND IFNULL(dy_search_task_id, 0) = 0')
+        $query->whereRaw('IFNULL(crawling_task_id, 0) = 0 AND IFNULL(dy_search_task_id, 0) = 0 AND IFNULL(dy_comment_leads_task_id, 0) = 0')
             ->where('channel', $channel)
             ->where('exec_type', $execType);
     }

@@ -658,6 +658,10 @@
 
         <choose-character v-if="showCharacter" v-model="showCharacter" @select="handleSelectCharacter" />
         <upload-category-panel v-model="showUploadCategoryPanel" @select="handleSelectCategory" />
+        <square-picker-popup
+            v-model="showSquarePicker"
+            mode="pick"
+            @select="handleSelectSquare" />
         <choose-material
             v-model="showMaterialLibrary"
             :limit="uploadMaterialType == 'image' || replaceMaterialIndex === -1 ? 9 : 1"
@@ -735,6 +739,7 @@ import RecorderControl from "@/ai_modules/digital_human_create/components/record
 import CopywriterEmpty from "@/ai_modules/digital_human_create/components/copywriter-empty/copywriter-empty.vue";
 import VideoCoverUpload from "@/ai_modules/digital_human_create/components/video-cover-upload/video-cover-upload.vue";
 import AdvancedSetting from "@/ai_modules/digital_human_create/components/advanced-setting/advanced-setting.vue";
+import SquarePickerPopup from "@/components/square-picker-popup/square-picker-popup.vue";
 import {
     createPackSwitchSetting,
     type PackSwitchSetting,
@@ -817,6 +822,7 @@ const {
     montageConfig,
     showUploadCategoryPanel,
     showMaterialLibrary,
+    showSquarePicker,
     showChooseHistory,
     showVideoPreview,
     showUploadTip,
@@ -832,6 +838,7 @@ const {
     handleSelectCategory,
     chooseUploadType,
     handleSelectMaterial,
+    handleSelectSquare,
     handleSelectHistory,
     previewMaterial,
     handleReplaceMaterial,

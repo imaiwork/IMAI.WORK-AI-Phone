@@ -34,7 +34,7 @@ class ClueTouchLogic extends BaseLogic
             $config = AiPersonaTrafficConfig::where('persona_id', $params['id'])->findOrEmpty();
             if (!$config->isEmpty()) {
                 $config->clue_keywords = $personaRule->is_clue_updated === 1 || empty($config->clue_keywords) ? $personaRule->clue_keywords : $config->clue_keywords;
-                $config->acquire_keywords = $personaRule->is_clue_updated === 1 || empty($config->acquire_keywords) ? $personaRule->clue_acquire_keywords : $config->acquire_keywords;
+                $config->acquire_keywords = $personaRule->is_clue_updated === 1 ? $personaRule->clue_acquire_keywords : $config->acquire_keywords;
                 $config->intercept_keywords = $personaRule->is_clue_updated === 1 || empty($config->intercept_keywords) ? $personaRule->clue_intercept_keywords : $config->intercept_keywords;
                 $config->comment_scripts = $personaRule->is_clue_updated === 1 || empty($config->comment_scripts) ? $personaRule->clue_comment_scripts : $config->comment_scripts;
                 $config->dm_scripts = $personaRule->is_clue_updated === 1 || empty($config->dm_scripts) ? $personaRule->clue_dm_scripts : $config->dm_scripts;

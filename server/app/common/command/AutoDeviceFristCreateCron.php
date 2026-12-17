@@ -43,6 +43,7 @@ class AutoDeviceFristCreateCron extends Command
                 ->field('d.*, p.is_configured, p.status, p.persona_type, p.publish_mode, p.wechat_publish_mode, p.run_mode')
                 ->join('ai_persona p', 'd.persona_id = p.id')
                 ->where('d.auto_type', 1)
+                ->whereRaw(SvDevice::autoCreateTodaySql('d'))
                 //->where('p.status', 1)
                 ->where('d.is_first', 1)
                 ->where('d.persona_id', '>', 0)
@@ -52,6 +53,10 @@ class AutoDeviceFristCreateCron extends Command
             \think\facade\Log::channel('auto')->write("初次创建设备相关任务设备列表：" . json_encode(array_column($devices->toArray(), 'device_code')), 'create');
             $summary['devices_total'] = count($devices);
             foreach ($devices as $device) {
+                if (!SvDevice::allowsAutoCreateToday($device)) {
+                    \think\facade\Log::channel('auto')->write($device->device_code . '自定义日期未包含今天，跳过初次创建', 'create');
+                    continue;
+                }
                 \think\facade\Log::channel('auto')->write("\n" . $device->device_code . '初次自动化任务开始', 'create');
                 \app\common\model\sv\SvDevice::where('device_code', $device->device_code)->update([
                     'is_first' => 0,

@@ -78,6 +78,8 @@ class CrawlingManualLogic extends SvBaseLogic
                 $recordData = self::_getRecordByAutoClue($params['crawling_task_ids'], $task);
             } elseif ((int)$params['source'] === 3) {
                 $recordData = self::_getRecordByDySearchClue($params['crawling_task_ids'], $task);
+            } elseif ((int)$params['source'] === 5) {
+                $recordData = self::_getRecordByDyCommentLeadsClue($params['crawling_task_ids'], $task);
             } elseif ((int)$params['source'] === 4) {
                 // 客资线索动态获取：不快照号码，由 crawling_manual_cron 持续补号
                 if ($task->crawling_task_ids !== '[]') {
@@ -265,6 +267,39 @@ class CrawlingManualLogic extends SvBaseLogic
             ->where('a.channel', \app\common\service\display\DySearchIntentionMapper::ADD_CHANNEL)
             ->where('a.status', 'in', [4, 5])
             ->where('t.status', 'in', [3, 4])
+            ->select()
+            ->toArray();
+        foreach ($items as $item) {
+            if (array_key_exists($item['reg_wechat'], $recordData)) {
+                continue;
+            }
+            $recordData[$item['reg_wechat']] = [
+                'user_id' => $task->user_id,
+                'task_id' => $task->id,
+                'clue_wechat' => $item['reg_wechat'],
+                'status' => 4,
+                'create_time' => time()
+            ];
+        }
+        unset($items);
+        return array_values($recordData);
+    }
+
+    /**
+     * 从加微队按抖音评论区获客任务 id 取号。任务进行中也可取已入库线索。
+     */
+    private static function _getRecordByDyCommentLeadsClue(string $crawling_task_ids, SvCrawlingManualTask $task): array
+    {
+        $recordData = array();
+        $crawling_task_ids = json_decode($crawling_task_ids, true);
+        $items = SvAddWechatRecord::alias('a')
+            ->join('sv_lead_scraping_setting t', 'a.dy_comment_leads_task_id = t.id and t.delete_time is null')
+            ->where('a.dy_comment_leads_task_id', 'in', $crawling_task_ids)
+            ->where('a.user_id', $task->user_id)
+            ->where('t.user_id', $task->user_id)
+            ->where('t.task_type', DeviceEnum::AUTO_TASK_SCENE_DY_COMMENT_LEADS)
+            ->where('a.channel', \app\common\service\display\DyCommentLeadsIntentionMapper::ADD_CHANNEL)
+            ->where('a.status', 'in', [4, 5])
             ->select()
             ->toArray();
         foreach ($items as $item) {
@@ -732,7 +767,7 @@ class CrawlingManualLogic extends SvBaseLogic
 
     /**
      * 是否允许从客资池领号。仅 AI销售 + source=4（客资线索动态获取）。
-     * source=1/2/3 只下发建任务时写入的 SvCrawlingManualTaskRecord。
+     * source=1/2/3/5 只下发建任务时写入的 SvCrawlingManualTaskRecord。
      */
     public static function shouldClaimSaleFromAddWechat(array $task): bool
     {
@@ -877,7 +912,7 @@ class CrawlingManualLogic extends SvBaseLogic
     {
         $taskId = (int)$task['id'];
 
-        // source=1/2/3/4 都先从任务记录表取待下发号码
+        // source=1/2/3/4/5 都先从任务记录表取待下发号码
         $records = SvCrawlingManualTaskRecord::where('task_id', $taskId)
             ->where('status', 4)
             ->where(function ($query) {

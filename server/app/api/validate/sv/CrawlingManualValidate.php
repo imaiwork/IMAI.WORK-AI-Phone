@@ -11,9 +11,9 @@ use app\common\validate\BaseValidate;
 class CrawlingManualValidate extends BaseValidate
 {
     protected $rule = [
-        'source'                         => 'require|in:1,2,3,4',
+        'source'                         => 'require|in:1,2,3,4,5',
         'fileurl'                        => 'requireIf:source,1',
-        'crawling_task_ids'              => 'requireIf:source,2|requireIf:source,3|checkCrawlingTaskIds',
+        'crawling_task_ids'              => 'requireIf:source,2|requireIf:source,3|requireIf:source,5|checkCrawlingTaskIds',
         'add_friend_type'                => 'in:1,2',
         'add_type'                       => 'require|in:0,1',
         'status'                         => 'require|in:0,1,2,3,4',
@@ -74,10 +74,14 @@ class CrawlingManualValidate extends BaseValidate
     protected function checkCrawlingTaskIds($value, $rule, $data = [])
     {
         $source = (int)($data['source'] ?? 0);
-        if ($source !== 2 && $source !== 3) {
+        if ($source !== 2 && $source !== 3 && $source !== 5) {
             return true;
         }
-        $emptyMsg = $source === 3 ? '请选择抖音获客任务' : '请选择获客任务';
+        $emptyMsg = match ($source) {
+            3 => '请选择抖音获客任务',
+            5 => '请选择抖音评论区获客任务',
+            default => '请选择获客任务',
+        };
         if (!is_array($value) || $value === []) {
             return $emptyMsg;
         }

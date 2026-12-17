@@ -36,6 +36,7 @@ use app\common\service\aiPersona\AgentConfigService;
 use app\common\service\aiPersona\AiPersonaTextService;
 use app\common\service\chat\ChatModelsService;
 use app\common\service\ConfigService;
+use app\common\service\CopyGuard;
 use app\common\service\FileService;
 use app\common\service\MemberService;
 use Exception;
@@ -1170,12 +1171,12 @@ class KbRobotLogic extends BaseLogic
                 $cozeKeywords = $params['keywords'] ?? '';
             }
 
-            $params['keywords'] = self::mergeCopywritingKeywords(
+            $params['keywords'] = CopyGuard::appendToKeywords(self::mergeCopywritingKeywords(
                 (int)$params['persona_id'],
                 (string)$cozeKeywords,
                 $params['keywords'] ?? '',
                 (string)($params['keyword_priority'] ?? '')
-            );
+            ));
 
 
             // 添加辅助参数
@@ -1205,14 +1206,21 @@ class KbRobotLogic extends BaseLogic
                 if (isset($res['data']) && count($res['data']) > 0) {
                     // ─── 文案质量校验：英文缺空格 / 外文乱码 ───
                     $data = $res['data'];
+                    if (array_key_exists('content', $data)) {
+                        // 高级文案 sn≠0 中台回字符串；前端按数组取 [0] 会变成第一个字
+                        $data['content'] = self::normalizeCopywritingContentList($data['content']);
+                    }
                     if (isset($data['content']) && is_array($data['content'])) {
                         $sanitized = \app\common\service\TextQualityValidator::sanitizeArray($data['content']);
                         $data['content'] = $sanitized['content'];
                         if (!empty($sanitized['warnings'])) {
                             $data['warnings'] = $sanitized['warnings'];
                         }
+                        if ((int)($params['sn'] ?? -1) === 8) {
+                            $data['content'] = \app\common\service\ai\VideoTitleSanitizer::list($data['content']);
+                        }
                     }
-                    self::$returnData = $data;
+                    self::$returnData = CopyGuard::sanitizeValue($data);
                 } else {
                     self::setError('生成失败');
                     return false;
@@ -1226,6 +1234,23 @@ class KbRobotLogic extends BaseLogic
             self::setError($e->getMessage());
             return false;
         }
+    }
+
+    /**
+     * 小程序/PC 文案页按数组取 content[0]。高级文案 sn≠0 中台是字符串，不包一层会只显示第一个字。
+     *
+     * @param mixed $content
+     * @return list<mixed>
+     */
+    private static function normalizeCopywritingContentList($content): array
+    {
+        if (is_array($content)) {
+            return $content;
+        }
+        if (is_string($content) && trim($content) !== '') {
+            return [$content];
+        }
+        return [];
     }
 
     /**

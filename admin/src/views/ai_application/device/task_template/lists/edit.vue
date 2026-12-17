@@ -406,6 +406,10 @@ const SCENE_CONFIG: Record<number, { label: string; platforms: PlatformItem[] }>
         label: "抖音搜寻获客",
         platforms: [{ type: DOYIN_TYPE, name: "抖音" }],
     },
+    20: {
+        label: "抖音评论区获客",
+        platforms: [{ type: DOYIN_TYPE, name: "抖音" }],
+    },
 };
 
 interface SceneOption {

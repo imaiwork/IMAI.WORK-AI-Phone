@@ -19,6 +19,7 @@ use app\common\service\ConfigService;
 use app\common\service\FileService;
 use app\common\service\VideoInfoService;
 use think\Exception;
+use think\exception\HttpResponseException;
 use think\facade\Db;
 use think\facade\Log;
 
@@ -269,7 +270,14 @@ class StoryboardVideoSettingLogic extends ApiLogic
         }
         $scene               = self::STORYBOARD_VIDEO_STATUS;
         $resultId            = StoryboardVideoSetting::where('task_id', $taskId)->value('result_id');
-        $params['result_id'] = "c762789a766f4662aa9f141e547d1563";
+        $params['result_id'] = $resultId;
+        //中台查询任务状态必须带 region
+        $ossConfig        = (array)ConfigService::get('storage', 'aliyun');
+        $params['region'] = self::resolveOssRegion(self::resolveOssLocation($ossConfig));
+        if ($params['region'] === null) {
+            self::setError('阿里云oss区域配置异常');
+            return false;
+        }
         $response            = \app\common\service\ToolsService::storyboard();
         $result              = $response->status($params);
         if (!empty($result) && isset($result['code']) && $result['code'] == 10000) {
@@ -296,6 +304,7 @@ class StoryboardVideoSettingLogic extends ApiLogic
             $request['user_id'] = $userId;
             $request['now']     = time();
 
+            Log::channel('storyboard')->write('请求中台' . $scene . json_encode($request, JSON_UNESCAPED_UNICODE));
             switch ($scene) {
                 case self::STORYBOARD_VIDEO_CREATE:
                     $response = $response->create($request);
@@ -328,8 +337,22 @@ class StoryboardVideoSettingLogic extends ApiLogic
             }
             return $response;
         } catch (\Exception $e) {
-            throw new \Exception($e->getMessage());
+            $message = self::exceptionMessage($e);
+            Log::channel('storyboard')->write('请求中台异常' . $scene . '|' . $taskId . '|' . ($message ?: get_class($e)));
+            throw new \Exception($message ?: '任务提交失败，请稍后重试');
         }
+    }
+
+    private static function exceptionMessage(\Exception $e): string
+    {
+        if ($e instanceof HttpResponseException) {
+            $data = $e->getResponse()->getData();
+            $msg  = is_array($data) ? ($data['msg'] ?? '') : '';
+            if (is_string($msg) && $msg !== '') {
+                return $msg;
+            }
+        }
+        return $e->getMessage();
     }
 
     public static function updateName(array $params): bool

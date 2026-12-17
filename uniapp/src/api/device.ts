@@ -235,6 +235,18 @@ export const createDySearchTask = (data: Record<string, any>) => {
     return request.post({ url: "/device.dySearchTask/add", data });
 };
 
+export const createDyCommentLeadsTask = (data: Record<string, any>) => {
+    return request.post({ url: "/device.dyCommentLeads/add", data });
+};
+
+export const getDyCommentLeadsHistory = (data?: Record<string, any>) => {
+    return request.get({ url: "/device.dyCommentLeads/history", data });
+};
+
+export const getDyCommentLeadsTaskList = (data?: Record<string, any>) => {
+    return request.get({ url: "/device.dyCommentLeads/lists", data });
+};
+
 // 抖音账号搜寻获客任务列表
 export const getDySearchTaskList = (data?: Record<string, any>) => {
     return request.get({ url: "/device.dySearchTask/lists", data });

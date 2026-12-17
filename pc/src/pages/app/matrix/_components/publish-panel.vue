@@ -658,7 +658,7 @@ const taskExecTypeOptions = [
 // 视频上传限制
 const videoLimit = 99;
 // 视频上传大小
-const videoSize = 100;
+const videoSize = 300;
 // 视频上传格式
 const videoFormat = ".mp4,.mov";
 // 图片上传大小

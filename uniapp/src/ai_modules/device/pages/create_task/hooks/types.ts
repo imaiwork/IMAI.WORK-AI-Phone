@@ -43,7 +43,7 @@ export interface FormData {
 // ─── 常量 ─────────────────────────────────────────────────────────────────────
 export const VIDEO_CONFIG = {
     limit: 9,
-    size: 200,
+    size: 300,
     format: ['mp4', 'mov']
 } as const
 

@@ -22,6 +22,7 @@ class AiPersonaOptionService
                     'sph_clues' => 1,
                     'dy_search' => 1,
                     'video_shutoff' => 1,
+                    'dy_comment_leads' => 1,
                     'group_clues' => 1,
                     'city_clues' => 1,
                 ],

@@ -32,6 +32,9 @@ class VoiceLogic extends ApiLogic
     /** 对齐中台 human_audio_minimax_turbo 的 min_quantity=100 */
     const AUDIO_TURBO_MIN_BILL_CHARS = 100;
 
+    /** 抢占后超过该分钟数仍无 results 的音频任务，判定为进程中断挂死 */
+    const AUDIO_CLAIM_STALE_MINUTES = 30;
+
     public static function upload($params)
     {
         try {
@@ -157,6 +160,7 @@ class VoiceLogic extends ApiLogic
     public static function shanjianAudioCreate()
     {
         try {
+            self::recoverStaleAudioClaims();
             $item = MinimaxShanjianTask::where('status', 0)->order('id', 'asc')->findOrEmpty();
             if ($item->isEmpty()) {
                 return true;
@@ -257,6 +261,36 @@ class VoiceLogic extends ApiLogic
         } catch (\Exception $e) {
             self::setError($e->getMessage());
             return false;
+        }
+    }
+
+    /**
+     * 抢占(1)后进程中断的挂死行：长时间没有 results 直接判失败并收口占位任务。
+     * 不自动退回待处理重跑：TTS 扣费流水按每次生成的 task_id 记账，无法判断上次是否已扣费，
+     * 自动重跑有重复扣费风险，交由用户重新生成。
+     */
+    private static function recoverStaleAudioClaims(): void
+    {
+        $staleBefore = time() - self::AUDIO_CLAIM_STALE_MINUTES * 60;
+        $items = MinimaxShanjianTask::where('status', 1)
+            ->where('update_time', '<=', $staleBefore)
+            ->where(function ($query) {
+                $query->whereNull('results')->whereOr('results', '');
+            })
+            ->order('id', 'asc')
+            ->limit(5)
+            ->select();
+        foreach ($items as $item) {
+            $item->status = 3;
+            $item->remark = 'TTS抢占超时挂死';
+            $item->update_time = time();
+            $item->save();
+            self::handleMinimaxTtsFailure($item);
+            Log::channel('minimax')->write('MiniMax音频任务抢占超时，标记失败' . json_encode([
+                'minimax_task_id' => (int)$item->id,
+                'shanjian_setting_id' => (int)$item->shanjian_setting_id,
+                'user_id' => (int)$item->user_id,
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         }
     }
 
@@ -487,7 +521,7 @@ class VoiceLogic extends ApiLogic
      * 从 ASR 回调中提取逐字时间信息
      * 正式格式：result.subtitle[{text,startMs,endMs}]
      */
-    private static function extractAsrWords(array $data): array
+    public static function extractAsrWords(array $data): array
     {
         $candidates = [
             $data['result']['subtitle'] ?? null,
@@ -521,9 +555,11 @@ class VoiceLogic extends ApiLogic
     }
 
     /**
-     * 用 ASR 逐字时间戳对齐原始文字：
+     * 用 ASR 时间戳对齐原始文字：
      * - 时间戳以 ASR 为准，不做整体平移
      * - 仅替换谐音字/错别字为原文，标点差异走序列对齐，避免空字符/标点导致后续时间错位
+     * - 英文先按字母与 ASR 单字对齐，再拼回整词（时间取该词首尾字母），避免一词只吃到一个字母的时长
+     * - 词间空格挂在前一词 endMs；中文仍按字，花字时间轴不受影响
      *
      * @param string $originalText 原始准确文字
      * @param array  $asrWords     ASR 返回的字列表（含 startMs/endMs）
@@ -579,10 +615,10 @@ class VoiceLogic extends ApiLogic
             foreach ($originalChars as $ch) {
                 $aligned[] = ['text' => $ch, 'asr_text' => '', 'startMs' => 0, 'endMs' => 0];
             }
-            return $aligned;
+            return self::mergeLatinCharsToWords($aligned);
         }
 
-        return self::alignCharsByEditDistance($originalChars, $normalizedAsr);
+        return self::mergeLatinCharsToWords(self::alignCharsByEditDistance($originalChars, $normalizedAsr));
     }
 
     /**
@@ -609,17 +645,19 @@ class VoiceLogic extends ApiLogic
         for ($i = 1; $i <= $n; $i++) {
             $o = $originalChars[$i - 1];
             $oPunct = self::isPunctuationChar($o);
+            $oSpace = self::isWhitespaceToken($o);
             for ($j = 1; $j <= $m; $j++) {
                 $a = (string)$asrWords[$j - 1]['text'];
                 $aPunct = self::isPunctuationChar($a);
+                $aSpace = self::isWhitespaceToken($a);
 
-                if ($o === $a) {
+                if ($o === $a || self::isSameLatinLetter($o, $a)) {
                     $diag = $score[$i - 1][$j - 1] + 3;
-                } elseif ($oPunct && $aPunct) {
-                    // 标点形态不同（，。！？等）仍对齐，避免后续时间整体漂移
+                } elseif (($oPunct || $oSpace) && ($aPunct || $aSpace)) {
+                    // 标点/空白形态不同仍对齐，避免后续时间整体漂移
                     $diag = $score[$i - 1][$j - 1] + 2;
-                } elseif ($oPunct !== $aPunct) {
-                    // 正文与标点不对齐，宁可走 gap
+                } elseif (($oPunct || $oSpace) !== ($aPunct || $aSpace)) {
+                    // 正文与标点/空白不对齐，宁可走 gap（避免英文空格吃掉字母时间）
                     $diag = $score[$i - 1][$j - 1] - 2;
                 } else {
                     // 正文错别字/谐音：允许替换，优于插删
@@ -713,16 +751,121 @@ class VoiceLogic extends ApiLogic
         return (bool)preg_match('/^[\p{P}\p{S}]$/u', $ch);
     }
 
+    private static function isWhitespaceToken(string $ch): bool
+    {
+        return $ch !== '' && (bool)preg_match('/^\s+$/u', $ch);
+    }
+
+    private static function isSameLatinLetter(string $a, string $b): bool
+    {
+        if ($a === '' || $b === '' || strlen($a) !== 1 || strlen($b) !== 1) {
+            return false;
+        }
+        if (!preg_match('/^[A-Za-z]$/', $a) || !preg_match('/^[A-Za-z]$/', $b)) {
+            return false;
+        }
+        return strcasecmp($a, $b) === 0;
+    }
+
     /**
-     * 按字拆分（中文按字，英文/数字按字符；忽略空白）
+     * 拆成字幕 token：中文按字；英文/数字先拆成字母再对齐，词间保留一个空格项。
+     * 中文之间的空白丢掉，避免花字多空格。
      */
     private static function splitTextToChars(string $text): array
     {
-        $text = preg_replace('/\s+/u', '', $text) ?? '';
         if ($text === '') {
             return [];
         }
-        return preg_split('//u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if (!preg_match_all('/\p{Han}|[A-Za-z0-9]+(?:[\'’-][A-Za-z0-9]+)*|\s+|[\p{P}\p{S}]/u', $text, $matches)) {
+            $stripped = preg_replace('/\s+/u', '', $text) ?? '';
+            return $stripped === '' ? [] : (preg_split('//u', $stripped, -1, PREG_SPLIT_NO_EMPTY) ?: []);
+        }
+        $tokens = [];
+        $prevLatinWord = false;
+        foreach ($matches[0] as $tok) {
+            if (preg_match('/^\s+$/u', $tok)) {
+                if ($prevLatinWord) {
+                    $tokens[] = ' ';
+                }
+                $prevLatinWord = false;
+                continue;
+            }
+            if (self::isLatinWordToken($tok)) {
+                if ($prevLatinWord) {
+                    $tokens[] = ' ';
+                }
+                foreach (preg_split('//u', $tok, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $ch) {
+                    $tokens[] = (string)$ch;
+                }
+                $prevLatinWord = true;
+                continue;
+            }
+            $tokens[] = $tok;
+            $prevLatinWord = false;
+        }
+        return $tokens;
+    }
+
+    private static function isLatinWordToken(string $tok): bool
+    {
+        return (bool)preg_match('/^[A-Za-z0-9]+(?:[\'’-][A-Za-z0-9]+)*$/u', $tok);
+    }
+
+    private static function isLatinCharToken(string $tok): bool
+    {
+        return (bool)preg_match('/^[A-Za-z0-9]$/', $tok);
+    }
+
+    private static function isLatinConnector(string $tok): bool
+    {
+        return $tok === "'" || $tok === '’' || $tok === '-';
+    }
+
+    /**
+     * 字母级对齐后再拼回英文整词，时间轴取该词第一个字母的 startMs 到最后一个字母的 endMs。
+     *
+     * @param list<array{text:string,asr_text?:string,startMs:float|int,endMs:float|int}> $aligned
+     * @return list<array{text:string,asr_text:string,startMs:float,endMs:float}>
+     */
+    private static function mergeLatinCharsToWords(array $aligned): array
+    {
+        $out = [];
+        $buf = [];
+        $flush = static function () use (&$out, &$buf): void {
+            if ($buf === []) {
+                return;
+            }
+            $text = '';
+            $asr = '';
+            $start = (float)$buf[0]['startMs'];
+            $end = (float)$buf[0]['endMs'];
+            foreach ($buf as $row) {
+                $text .= (string)($row['text'] ?? '');
+                $asr .= (string)($row['asr_text'] ?? '');
+                $start = min($start, (float)$row['startMs']);
+                $end = max($end, (float)$row['endMs']);
+            }
+            $out[] = [
+                'text'     => $text,
+                'asr_text' => $asr,
+                'startMs'  => $start,
+                'endMs'    => $end,
+            ];
+            $buf = [];
+        };
+
+        $n = count($aligned);
+        for ($i = 0; $i < $n; $i++) {
+            $ch = (string)($aligned[$i]['text'] ?? '');
+            if (self::isLatinCharToken($ch) || (self::isLatinConnector($ch) && $buf !== [])) {
+                $buf[] = $aligned[$i];
+                continue;
+            }
+            $flush();
+            $out[] = $aligned[$i];
+        }
+        $flush();
+        return $out;
     }
 
     /**
@@ -731,12 +874,9 @@ class VoiceLogic extends ApiLogic
     private static function createShanjianVideoTasksAfterAudio(MinimaxShanjianTask $item, array $audios): void
     {
         $shanjianSetting = ShanjianVideoSetting::where('id', $item->shanjian_setting_id)->findOrEmpty();
-        if ($shanjianSetting->isEmpty() || empty($shanjianSetting->request_json)) {
+        if ($shanjianSetting->isEmpty()) {
             return;
         }
-
-        $params = json_decode($shanjianSetting->request_json, true) ?: [];
-        $params['user_id'] = $params['user_id'] ?? $item->user_id;
 
         $settingId = (int)$item->shanjian_setting_id;
         $minimaxTaskId = (int)$item->id;
@@ -787,6 +927,15 @@ class VoiceLogic extends ApiLogic
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
             return;
         }
+
+        // 回填占位任务不依赖 request_json；只有「无占位则按模板整批新建」的兜底才需要它。
+        // 自动补建的 setting 常常 request_json 为空，以前提前 return 会让 TTS 完成后占位任务永远挂在 -1。
+        if (empty($shanjianSetting->request_json)) {
+            return;
+        }
+
+        $params = json_decode($shanjianSetting->request_json, true) ?: [];
+        $params['user_id'] = $params['user_id'] ?? $item->user_id;
 
         // 兼容旧自动化数据：无占位任务时按 auto_pending_task 新建
         if (!empty($params['auto_pending_task']) && is_array($params['auto_pending_task'])) {

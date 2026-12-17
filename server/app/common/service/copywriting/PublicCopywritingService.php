@@ -173,7 +173,7 @@ class PublicCopywritingService
         ];
     }
 
-    public static function addToPersona(int $userId, int $personaId, array $ids): array
+    public static function addToPersona(int $userId, int $personaId, array $ids, int $force = 0): array
     {
         self::assertPersona($userId, $personaId);
         $ids = self::normalizeIds($ids);
@@ -191,6 +191,20 @@ class PublicCopywritingService
         $byId = [];
         foreach ($templates as $tpl) {
             $byId[(int)$tpl['id']] = $tpl;
+        }
+
+        // 与批量导入同一口径：子库要能被该人设的生成类型消费，不匹配时先让用户确认
+        if ($force !== 1) {
+            foreach ($byId as $tpl) {
+                if (!CopyLibraryDriverGuard::isMatched(
+                    $userId,
+                    $personaId,
+                    (int)$tpl['library_type'],
+                    (int)$tpl['driver_type']
+                )) {
+                    throw new \RuntimeException(CopyLibraryDriverGuard::MISMATCH_MESSAGE);
+                }
+            }
         }
 
         $ownedRows = AiPersonaCopywritingLibrary::where('user_id', $userId)

@@ -43,6 +43,7 @@ class WechatLocalVideoSynthesis extends Command
                 ->field('d.*, p.is_configured, p.status, p.persona_type, p.publish_mode')
                 ->join('ai_persona p', 'd.persona_id = p.id')
                 ->where('d.auto_type', 1)
+                ->whereRaw(SvDevice::autoCreateTodaySql('d'))
                 ->where('p.persona_type', 3)
                 ->whereIn('p.wechat_publish_mode', [1, 3])
                 //->where('p.is_configured', 1)

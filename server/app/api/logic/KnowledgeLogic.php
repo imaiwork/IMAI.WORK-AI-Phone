@@ -19,6 +19,7 @@ use app\common\model\knowledge\KnowledgeRetrieveSlice;
 use app\common\model\knowledge\KnowledgeUseSceneRecord;
 use app\common\model\user\User;
 use app\common\service\chat\ChatBillingService;
+use app\common\service\CopyGuard;
 use app\common\service\FileService;
 use app\common\service\UploadService;
 use app\common\service\WordsService;
@@ -151,6 +152,8 @@ class KnowledgeLogic extends ApiLogic
         'gemini-2.5-flash',
         'gemini-2.0-flash',
         'gemma-3-4b-it',
+        'gemini-3-flash-preview',
+        'gemini-3-pro-preview',
         'gemini-3.1-pro-preview',
         'gemma-4-31b-it'
     ];
@@ -1417,11 +1420,36 @@ class KnowledgeLogic extends ApiLogic
         return $response['data'] ?? [];
     }
 
+    /**
+     * 从知识库/对话上游 data 段取出正文。
+     * GPT 走 choices[0].message.content，Deepseek 等 knowledge_chat 走 content。
+     */
+    public static function extractChatContent(mixed $response): string
+    {
+        if (!is_array($response)) {
+            return '';
+        }
+        $candidates = [
+            $response['choices'][0]['message']['content'] ?? null,
+            $response['content'] ?? null,
+            $response['message'] ?? null,
+        ];
+        foreach ($candidates as $candidate) {
+            if (is_string($candidate)) {
+                $text = trim($candidate);
+                if ($text !== '') {
+                    return $text;
+                }
+            }
+        }
+        return '';
+    }
+
     public static function saveKnowledgeRecord(array $request, array $response)
     {
         try {
             $record = $request['knowledge_record'];
-            $record['content'] = $response['content'] ?? ($response['choices'][0]['message']['content'] ?? '');
+            $record['content'] = self::extractChatContent($response);
             $record['prompt_tokens'] =  $response['usage']['prompt_tokens'];
             $record['completion_tokens'] = $response['usage']['completion_tokens'];
             $record['total_tokens'] = $response['usage']['total_tokens'];
@@ -1664,10 +1692,8 @@ class KnowledgeLogic extends ApiLogic
             if ((int)$response['code'] === 10000) {
                 $texts = '';
                 if (isset($params['robot_id']) && $params['robot_id'] != 0 && $params['robot_id'] != '0') {
-                    $robot_set = KbRobot::where('id', $params['robot_id'])->value('roles_prompt');
-                    if (!empty($robot_set)) {
-                        $texts = "你的角色设定是：" . $robot_set . "\n";
-                    }
+                    $robot_set = (string)KbRobot::where('id', $params['robot_id'])->value('roles_prompt');
+                    $texts = "你的角色设定是：" . CopyGuard::appendToKeywords($robot_set) . "\n";
                 }
                 if (isset($response['data']['Nodes'])) {
                     $texts .= implode("\n", array_column($response['data']['Nodes'], 'Text'));
@@ -1782,10 +1808,8 @@ class KnowledgeLogic extends ApiLogic
             if (isset($params['robot_id']) && $params['robot_id'] != 0 && $params['robot_id'] != '0') {
                 $robot = KbRobot::where('id', $params['robot_id'])->findOrEmpty();
                 if (!$robot->isEmpty()) {
-                    $robot_set = $robot->roles_prompt;
-                    if (!empty($robot_set)) {
-                        $robotTexts = "你的角色设定是：" . $robot_set . "\n";
-                    }
+                    $robot_set = (string)$robot->roles_prompt;
+                    $robotTexts = "你的角色设定是：" . CopyGuard::appendToKeywords($robot_set) . "\n";
                     $emb_setting = ['search_mode' => $robot->search_mode, 'search_tokens' => $robot->search_tokens, 'search_similar' => $robot->search_similar];
                 }
             }
@@ -2020,6 +2044,7 @@ class KnowledgeLogic extends ApiLogic
             $enableAnnex = self::shouldIncludeKbAnnex((string)($params['scene'] ?? ''));
             $kbAnnex = ['images' => [], 'video' => [], 'files' => []];
             $kbType = is_array($robot) ? ($robot['kb_type'] ?? 0) : (is_object($robot) ? ($robot['kb_type'] ?? 0) : 0);
+            $kbIds = [];
             if ($robot != null && (int)$kbType === 2) {
                 $kbIds = self::normalizeRobotKbIds($params['kb_id'] ?? '');
                 $embSetting = self::buildRobotEmbSetting($robot);
@@ -2058,6 +2083,13 @@ class KnowledgeLogic extends ApiLogic
                 $response = \app\common\service\ToolsService::Knowledge()->retrievePrompt($request);
             }
 //            clogger($vector);
+
+            if ((int)$kbType === 2 && $kbIds !== []) {
+                $emptyHits = substr_count((string)$vector, '未找到匹配内容');
+                if ($vector === '' || $emptyHits >= count($kbIds)) {
+                    $vector = '';
+                }
+            }
 
             // 拼接切片内容
             if ((isset($response['code']) && (int)$response['code'] === 10000) || $vector != '') {
@@ -2136,6 +2168,22 @@ class KnowledgeLogic extends ApiLogic
 
                 return [true, $result];
             } else {
+                $emptyType = 0;
+                $emptyText = '';
+                if (is_array($robot)) {
+                    $emptyType = (int)($robot['search_empty_type'] ?? 0);
+                    $emptyText = trim((string)($robot['search_empty_text'] ?? ''));
+                } elseif (is_object($robot)) {
+                    $emptyType = (int)($robot->search_empty_type ?? 0);
+                    $emptyText = trim((string)($robot->search_empty_text ?? ''));
+                }
+                if ($emptyType === 2 && $emptyText !== '') {
+                    $result = ['content' => $emptyText];
+                    if ($enableAnnex) {
+                        $result['kb_annex'] = $kbAnnex;
+                    }
+                    return [true, $result];
+                }
                 return [true, '知识库未检索到内容'];
             }
         } catch (\Throwable $e) {

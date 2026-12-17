@@ -33,6 +33,7 @@ export function useTaskList(formData: AddFriendFormData) {
             "从聊天记录中选择文件（需要符合模板）",
             "从获客任务中选择线索",
             "从抖音获客任务中选择线索",
+            "从抖音评论区获客任务中选择线索",
             "从客资线索中动态获取",
         ];
 
@@ -91,6 +92,10 @@ export function useTaskList(formData: AddFriendFormData) {
                         url: `/ai_modules/device/pages/wechat_clue/wechat_clue?source=${ClueSourceEnum.DY_SEARCH}`,
                     });
                 } else if (res.tapIndex === 4) {
+                    uni.navigateTo({
+                        url: `/ai_modules/device/pages/wechat_clue/wechat_clue?source=${ClueSourceEnum.DY_COMMENT_LEADS}`,
+                    });
+                } else if (res.tapIndex === 5) {
                     if (formData.source !== ClueSourceEnum.CUSTOMER_LEADS) {
                         formData.source = ClueSourceEnum.CUSTOMER_LEADS;
                         formData.fileurl = "";

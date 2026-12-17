@@ -206,6 +206,53 @@
                                 </view>
                             </view>
 
+                            <view
+                                v-if="showAutoSchedule"
+                                class="py-[28rpx] flex items-center justify-between border-b border-[#F4F6FB]">
+                                <view>
+                                    <text class="text-[28rpx] font-semibold text-[#212121] block">24h节奏</text>
+                                    <text class="text-[22rpx] text-[#676767] mt-[6rpx] block">
+                                        {{ scheduleModeIndex === 1 ? "自定义日期生成任务和视频" : "每天自动生成任务和视频" }}
+                                    </text>
+                                </view>
+                                <view class="bg-[#F4F6FB] rounded-[16rpx] px-[6rpx]">
+                                    <view class="grid grid-cols-2 h-[60rpx] relative w-[248rpx]">
+                                        <view
+                                            v-for="(item, index) in scheduleModeList"
+                                            :key="item.value"
+                                            class="rounded-[16rpx] font-medium flex items-center justify-center z-10 text-[22rpx]"
+                                            :class="scheduleModeIndex === index ? 'text-primary' : 'text-[#676767]'"
+                                            @click="handleScheduleModeClick(index)">
+                                            {{ item.label }}
+                                        </view>
+                                        <view
+                                            class="tab-slider"
+                                            :style="{
+                                                transform: `translateX(${scheduleModeIndex * 100}%)`,
+                                            }" />
+                                    </view>
+                                </view>
+                            </view>
+
+                            <view
+                                v-if="showAutoSchedule && scheduleModeIndex === 1"
+                                class="py-[28rpx] flex items-center justify-between border-b border-[#F4F6FB]"
+                                @click="openAutoDates">
+                                <view class="flex-1 min-w-0 pr-[16rpx] overflow-hidden">
+                                    <text class="text-[28rpx] font-semibold text-[#212121] block">托管日期</text>
+                                    <view
+                                        v-if="autoDateSummary"
+                                        class="text-[22rpx] text-[#676767] mt-[6rpx] leading-[34rpx] overflow-hidden"
+                                        style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-break: break-all;">
+                                        {{ autoDateSummary }}
+                                    </view>
+                                    <text v-if="autoDateExpired" class="text-[22rpx] text-[#EF4444] mt-[6rpx] block">
+                                        托管日期已过，不会再自动生成
+                                    </text>
+                                </view>
+                                <u-icon name="arrow-right" color="#CBD5E1" size="20" />
+                            </view>
+
                             <view class="py-[28rpx] flex items-center justify-between" @click="handleUnbindDevice">
                                 <view class="flex items-center gap-x-[20rpx]">
                                     <view
@@ -447,6 +494,7 @@ import { useCopy } from "@/hooks/useCopy";
 import { useDevice } from "@/ai_modules/device/hooks/useDevice";
 import useDeviceWs from "@/ai_modules/device/hooks/useDeviceWs";
 import { applyAccountFetchError } from "@/ai_modules/device/hooks/apply-account-fetch-error";
+import { useDeviceAutoSchedule } from "@/ai_modules/device/hooks/useDeviceAutoSchedule";
 import AccountUpdateProgress from "@/ai_modules/device/components/account-update-progress/account-update-progress.vue";
 import RenewPopup from "@/ai_modules/device/pages/index/components/renew-popup.vue";
 import PurchaseCodePopup from "@/ai_modules/device/pages/index/components/purchase-code-popup.vue";
@@ -481,6 +529,8 @@ interface DeviceDetail {
     device_code: string;
     create_time: string;
     auto_type: number;
+    auto_schedule_mode?: number;
+    auto_custom_dates?: unknown;
     auth_type?: number; // 套餐类型码：0无 1永久卡 …7自定义
     auth_status?: number; // 授权状态：0未激活 1已激活 2已过期
     auth_start_time?: string; // 激活时间
@@ -538,6 +588,17 @@ const taskModeList = ref<TaskMode[]>([
     { label: "手动", value: 0 },
 ]);
 const taskModeIndex = ref<number>(0);
+const {
+    scheduleModeList,
+    scheduleModeIndex,
+    autoDateSummary,
+    autoDateExpired,
+    showAutoSchedule,
+    handleScheduleModeClick,
+    openAutoDates,
+    flushPendingSchedule,
+    restoreSavedScheduleIfMissing,
+} = useDeviceAutoSchedule({ deviceCode, detail, taskSaving });
 
 const planBadgeText = computed(() => {
     if (isDeviceExpired(detail.value)) return "已过期";
@@ -659,6 +720,7 @@ const handleTaskModeClick = async (index: number): Promise<void> => {
         await updateDevice({ device_code: deviceCode.value, auto_type: taskMode.value });
         taskModeIndex.value = index;
         detail.value.auto_type = taskMode.value;
+        restoreSavedScheduleIfMissing();
         uni.showToast({ title: "修改成功", icon: "none", duration: 3000 });
     } catch (error: unknown) {
         const msg = typeof error === "string" ? error : "修改失败";
@@ -1094,6 +1156,7 @@ onEvent("error", (error: any) => {
 const getDetail = async (): Promise<void> => {
     const res = await getDeviceDetail({ device_code: deviceCode.value });
     detail.value = res;
+    restoreSavedScheduleIfMissing();
     initializePlatform(res.accounts);
     syncTaskModeIndex();
 };
@@ -1101,6 +1164,7 @@ const getDetail = async (): Promise<void> => {
 const init = async (): Promise<void> => {
     loading.value = true;
     try {
+        await flushPendingSchedule();
         await getDetail();
     } catch {
         uni.showToast({ title: "数据加载失败，请返回重试", icon: "none", duration: 3000 });
@@ -1121,8 +1185,9 @@ onLoad(async (options: any) => {
     }
 });
 
-onShow(() => {
+onShow(async () => {
     if (!initialized.value) return;
+    await flushPendingSchedule();
     getDetail();
 });
 

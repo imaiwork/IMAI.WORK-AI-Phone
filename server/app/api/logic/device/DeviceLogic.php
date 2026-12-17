@@ -183,6 +183,16 @@ class DeviceLogic extends BasePersonaLogic
             if (array_key_exists('is_ai_label', $params)) {
                 $params['is_ai_label'] = (int)$params['is_ai_label'] === 1 ? 1 : 0;
             }
+            if (array_key_exists('auto_schedule_mode', $params)
+                || array_key_exists('auto_custom_dates', $params)
+                || array_key_exists('auto_type', $params)
+            ) {
+                $scheduleError = SvDevice::fillAutoSchedule($find, $params);
+                if ($scheduleError !== '') {
+                    self::setError($scheduleError);
+                    return false;
+                }
+            }
             if (isset($params['persona_id'])) {
                 $persona = AiPersona::where('id', $params['persona_id'])->findOrEmpty();
                 if ($persona->isEmpty()) {
@@ -1125,12 +1135,12 @@ class DeviceLogic extends BasePersonaLogic
                     switch ($shanjianType) {
                         case 1:
                         case 2:
-                            $copywritingResult2['0']['content'] = $copywritingResult['content']['0'] ?? '';
+                            $copywritingResult2['0']['content'] = CopywritingImitationLogic::firstCopywritingText($copywritingResult);
                             break;
                         case 3:
                             break;
                         case 4:
-                            $copywritingResult4['0']['title'] = $copywritingResult['content']['0'] ?? '';
+                            $copywritingResult4['0']['title'] = CopywritingImitationLogic::firstCopywritingText($copywritingResult);
                             $shanjianVideoSettingData['copywriting'] = json_encode($copywritingResult4, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                             $extradata['videoDuration'] = $newsMixcutDuration;
                             break;
@@ -1168,8 +1178,8 @@ class DeviceLogic extends BasePersonaLogic
                         [
                             'config' => $config,
                             'copywriting_source' => AiPersonaSynthesisConfig::COPYWRITING_SOURCE_AI,
-                            'title' => (string)($copywritingResult['content']['0'] ?? ''),
-                            'msg' => (string)($copywritingResult['content']['0'] ?? ''),
+                            'title' => CopywritingImitationLogic::firstCopywritingText($copywritingResult),
+                            'msg' => CopywritingImitationLogic::firstCopywritingText($copywritingResult),
                             'visual_material_source' => $visualSource,
                         ]
                     );
@@ -1216,8 +1226,8 @@ class DeviceLogic extends BasePersonaLogic
                         CopywritingImitationLogic::createFailedSynthesisTask($device, $persona, (int)$shanjianType, $remark, [
                             'config' => $config,
                             'copywriting_source' => AiPersonaSynthesisConfig::COPYWRITING_SOURCE_AI,
-                            'title' => (string)($copywritingResult['content']['0'] ?? ''),
-                            'msg' => (string)($copywritingResult['content']['0'] ?? ''),
+                            'title' => CopywritingImitationLogic::firstCopywritingText($copywritingResult),
+                            'msg' => CopywritingImitationLogic::firstCopywritingText($copywritingResult),
                             'visual_material_source' => $visualSource,
                         ]);
                         continue;
@@ -1246,7 +1256,7 @@ class DeviceLogic extends BasePersonaLogic
                                 (int)$shanjianType,
                                 $deviceCode,
                                 $config,
-                                (string)($copywritingResult['content']['0'] ?? '')
+                                CopywritingImitationLogic::firstCopywritingText($copywritingResult)
                             )
                         )
                         : self::selectAndValidateMaterials($typeVideos, $typeImages, $shanjianType, $deviceCode, (int)$persona->id));
@@ -1259,14 +1269,14 @@ class DeviceLogic extends BasePersonaLogic
                 }
 
 
-                $taskMsg = $copywritingResult['content']['0'] ?? '';
+                $taskMsg = CopywritingImitationLogic::firstCopywritingText($copywritingResult);
                 //根据文案内容获取标题
                 $titlecoze['sn'] = 8;
                 $titlecoze['number'] = 1;
                 $titlecoze['length'] = 10;
                 $titlecoze['keywords'] = $taskMsg;
                 $titleResult = AutoDeviceSettingLogic::copywriting($titlecoze, $userId, 6);
-                $taskTitle = $titleResult['content']['0'] ?? '';
+                $taskTitle = CopywritingImitationLogic::firstCopywritingText($titleResult);
 
                 // $copywritingContent = '';
                 // if (!empty($copywritingData) && isset($copywritingData['content'])) {

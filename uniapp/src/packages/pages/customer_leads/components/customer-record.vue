@@ -31,7 +31,7 @@
                 {{ customer.wechat ? `微信：${customer.wechat}` : '未识别到微信号' }}
             </text>
             <text
-                v-if="customer.wxStatusText"
+                v-if="customer.wxStatusText && customer.wxStatusText !== '已验证'"
                 class="record-status"
                 :class="customer.wxStatus === 'added' ? 'bg-success-light-9' : 'bg-warning-light-9'"
             >

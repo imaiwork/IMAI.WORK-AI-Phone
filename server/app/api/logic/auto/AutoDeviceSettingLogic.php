@@ -23,6 +23,9 @@ use app\common\model\sv\SvDeviceTask;
 use app\common\model\sv\SvVideoSetting;
 use app\common\model\sv\SvVideoTask;
 use app\common\model\user\User;
+use app\common\service\ai\OralCopySanitizer;
+use app\common\service\CopyGuard;
+use app\common\service\CopyToneGuard;
 use app\common\service\UserDisplaySanitizer;
 use Exception;
 use think\facade\Db;
@@ -649,7 +652,7 @@ class AutoDeviceSettingLogic extends ApiLogic
                 $titlecoze['sn'] = 8;
                 $titlecoze['number'] = 1;
                 $titlecoze['length'] = 10;
-                $titlecoze['keywords'] = "我的IP是" . $ipTalent . "，语气像" . $ipStyle . "。
+                $titlecoze['keywords'] = CopyToneGuard::ipLead($ipTalent, (string)$ipStyle) . "
                             品牌信息：" . $basicInformation . "
                             目标客户：" . $targetCustomers . "
                             产品特点：" . $productServiceFeatures . "
@@ -818,7 +821,7 @@ class AutoDeviceSettingLogic extends ApiLogic
                                 $coze['sn'] = 5;
                                 $coze['number'] = 1;
                                 $coze['length'] = 100;
-                                $coze['keywords'] = "我的IP是" . $ipTalent . "，希望以" . $ipStyle . "的语气生成品牌信息如下：" . $basicInformation . 
+                                $coze['keywords'] = CopyToneGuard::ipLead($ipTalent, (string)$ipStyle) . "品牌信息如下：" . $basicInformation . 
                                 "目标客户是" . $targetCustomers . "，产品特点：" . $productServiceFeatures . 
                                 "。品牌故事：" . $brandStory . "，内容偏好：" . $contentPreferences . 
                                 "。品牌成就与定位：" . $brandAchievementsPositioning . "，账号阶段：" . $accountStage . "。";
@@ -827,7 +830,7 @@ class AutoDeviceSettingLogic extends ApiLogic
                                 $coze['sn'] = 3;
                                 $coze['number'] = 1;
                                 $coze['length'] = 80;
-                                $coze['keywords'] = "我的IP是" . $ipTalent . "，语气像" . $ipStyle . "。品牌信息：" . $basicInformation . 
+                                $coze['keywords'] = CopyToneGuard::ipLead($ipTalent, (string)$ipStyle) . "品牌信息：" . $basicInformation . 
                                 "，目标客户：" . $targetCustomers . "。产品特点：" . $productServiceFeatures . "，品牌故事：" . $brandStory .
                                 "。内容偏好：" . $contentPreferences . "，品牌成就与定位：" . $brandAchievementsPositioning . 
                                 "。账号阶段：" . $accountStage . "。";
@@ -836,7 +839,7 @@ class AutoDeviceSettingLogic extends ApiLogic
                                 $coze['sn'] = 4;
                                 $coze['number'] = 1;
                                 $coze['length'] = 80;
-                                $coze['keywords'] = "我的IP是" . $ipTalent . "，语气像" . $ipStyle . "。品牌信息：" . $basicInformation . 
+                                $coze['keywords'] = CopyToneGuard::ipLead($ipTalent, (string)$ipStyle) . "品牌信息：" . $basicInformation . 
                                 "，目标客户：" . $targetCustomers . "。产品特点：" . $productServiceFeatures . "，品牌故事：" . $brandStory . 
                                 "。内容偏好：" . $contentPreferences . "，品牌成就与定位：" . $brandAchievementsPositioning . 
                                 "。账号阶段：" . $accountStage . "。";
@@ -845,7 +848,7 @@ class AutoDeviceSettingLogic extends ApiLogic
                                 $coze['sn'] = 0;
                                 $coze['number'] = 1;
                                 $coze['length'] = 100;
-                                $coze['keywords'] = "我的IP是" . $ipTalent . "，语气希望像" . $ipStyle . "一样。品牌信息：" . $basicInformation . 
+                                $coze['keywords'] = CopyToneGuard::ipLead($ipTalent, (string)$ipStyle) . "品牌信息：" . $basicInformation . 
                                 "，目标客户：" . $targetCustomers . "。产品特点：" . $productServiceFeatures . "，品牌故事：" . $brandStory . 
                                 "。内容偏好：" . $contentPreferences . "，品牌成就与定位：" . $brandAchievementsPositioning . 
                                 "。账号阶段：" . $accountStage . "。";
@@ -854,7 +857,7 @@ class AutoDeviceSettingLogic extends ApiLogic
                                 $coze['sn'] = 2;
                                 $coze['number'] = 1;
                                 $coze['length'] = 80;
-                                $coze['keywords'] = "我的IP是" . $ipTalent . "，希望语气偏" . $ipStyle . "。品牌信息：" . $basicInformation . 
+                                $coze['keywords'] = CopyToneGuard::ipLead($ipTalent, (string)$ipStyle) . "品牌信息：" . $basicInformation . 
                                 "，目标客户：" . $targetCustomers . "。产品特点：" . $productServiceFeatures . "，品牌故事：" . $brandStory . 
                                 "。内容偏好：" . $contentPreferences . "，品牌成就与定位：" . $brandAchievementsPositioning . 
                                 "。账号阶段：" . $accountStage . "。";
@@ -863,7 +866,7 @@ class AutoDeviceSettingLogic extends ApiLogic
                                 $coze['sn'] = 2;
                                 $coze['number'] = 1;
                                 $coze['length'] = 80;
-                                $coze['keywords'] = "我的IP是" . $ipTalent . "，希望语气偏" . $ipStyle . "。品牌信息：" . $basicInformation . 
+                                $coze['keywords'] = CopyToneGuard::ipLead($ipTalent, (string)$ipStyle) . "品牌信息：" . $basicInformation . 
                                 "，目标客户：" . $targetCustomers . "。产品特点：" . $productServiceFeatures . "，品牌故事：" . $brandStory . 
                                 "。内容偏好：" . $contentPreferences . "，品牌成就与定位：" . $brandAchievementsPositioning . 
                                 "。账号阶段：" . $accountStage . "。";
@@ -1414,10 +1417,11 @@ class AutoDeviceSettingLogic extends ApiLogic
                 default:
                     throw new \Exception('参数错误');
             }
-            $keywords = $data['keywords'] ?? '';
+            $keywords = (string)($data['keywords'] ?? '');
             if (empty($keywords) || empty($number)) {
                 throw new \Exception('参数错误');
             }
+            $keywords = CopyGuard::appendToKeywords($keywords);
 
             $taskId = generate_unique_task_id();
             if ($type == 4) {
@@ -1468,7 +1472,7 @@ class AutoDeviceSettingLogic extends ApiLogic
                 // （算力已在校验前扣除）。字符串也不宜包进数组清洗：空格修复会改写 JSON 键名。
                 if (is_array($result['content'])) {
                     $sanitized = \app\common\service\TextQualityValidator::sanitizeArray($result['content']);
-                    $result['content'] = $sanitized['content'];
+                    $result['content'] = CopyGuard::sanitizeValue($sanitized['content']);
                     if (!empty($sanitized['warnings'])) {
                         $result['warnings'] = $sanitized['warnings'];
                         \think\facade\Log::channel('automedia')->warning('文案质量校验发现问题: ' . json_encode([
@@ -1477,6 +1481,16 @@ class AutoDeviceSettingLogic extends ApiLogic
                             'warnings' => $sanitized['warnings'],
                         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
                     }
+                } elseif (is_string($result['content'])) {
+                    $trimmed = trim($result['content']);
+                    if ($trimmed !== '' && $trimmed[0] !== '{' && $trimmed[0] !== '[') {
+                        // 高级文案/标题常回整段字符串；包成数组后 content[0] 才是全文，不会变成第一个字节
+                        $result['content'] = [CopyGuard::sanitizeText($result['content'])];
+                    }
+                }
+                // 口播空行会把闪剪醒目模板挤成一坨；sn=7 分镜 / sn=9 JSON 封面要保留换行
+                if (in_array($type, [4, 5, 6], true) && !in_array((int)($sn ?? -1), [7, 9], true)) {
+                    $result['content'] = OralCopySanitizer::flattenOralContent($result['content']);
                 }
                 return $result;
             } else {

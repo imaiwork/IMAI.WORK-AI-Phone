@@ -9,6 +9,18 @@ import { useUserStore } from "@/stores/user";
 import { TokensSceneEnum } from "@/enums/appEnums";
 import { useAppStore } from "@/stores/app";
 
+const LATIN_END = /[A-Za-z0-9][.,;:!?'"’)\]]?$/;
+const LATIN_START = /^["'‘“(\[]?[A-Za-z0-9]/;
+
+// 转写返回的是无空白的词/句片段，英文片段之间补空格，中文及中英交界不加
+const joinTexts = (texts: string[]) =>
+    texts.reduce((acc, cur, index) => {
+        if (index > 0 && LATIN_END.test(texts[index - 1]) && LATIN_START.test(cur)) {
+            return acc + " " + cur;
+        }
+        return acc + cur;
+    }, "");
+
 export default function useHandleApi(options?: any) {
     const nuxtApp = useNuxtApp();
 
@@ -119,17 +131,13 @@ export default function useHandleApi(options?: any) {
             let content = "";
 
             Paragraphs_ZH.forEach((item) => {
-                content += item.Words.reduce((acc, cur) => {
-                    return acc + cur.Text;
-                }, "");
+                content += joinTexts(item.Words.map((word: any) => String(word.Text ?? "")));
             });
 
             content += "\n\n";
 
             Paragraphs_EN.forEach((item) => {
-                content += item.Sentences.reduce((acc, cur) => {
-                    return acc + cur.Text;
-                }, "");
+                content += joinTexts(item.Sentences.map((sentence: any) => String(sentence.Text ?? "")));
             });
 
             content += "\n\n";

@@ -21,7 +21,9 @@ use app\common\service\aiPersona\AiPersonaOptionService;
 use app\common\service\sv\ServiceContactFilter;
 use app\common\service\sv\GroupTriggerKeywordMatcher;
 use app\common\service\sv\SvSphClueDedupService;
+use app\common\service\sv\WechatContactExtractor;
 use app\common\service\sv\XhsPrivateMessageAiChatService;
+use app\common\service\sv\XhsPrivateMessageInboundFilter;
 use app\common\service\sv\XhsPrivateMessageReplyAllocator;
 use app\common\service\sv\XhsPrivateMessageWriteGuard;
 use app\common\workerman\rpa\BaseMessageHandler;
@@ -304,23 +306,39 @@ class MessageHandler extends BaseMessageHandler
                 return;
             }
             $newMsgIds = $this->addMessage($account, $friend, $content);
-
-            //只解析文字消息中的微信号
-            list($autoStatus, $autoStrategy) = $this->autoAddWechatOperation($content, $account);
-            if ($autoStatus) {
-                $this->setLog('加微后回复:' . $this->payload['deviceId'], 'msg');
-                $after_reply = !empty($autoStrategy['after_reply']) ? $autoStrategy['after_reply'] : '好的.老板稍等,马上加您';
-                $this->payload['reply'] = array(
-                    'type' => 1,
-                    'content' => [$after_reply],
-                    'link' => '',
-                    'targetRecipient' => $content['replyName'] ?? '',
-                    'lastMessageContent' => $content['replyContent'] ?? ''
-                );
-                $this->payload['type'] = 6;
-                $this->sendResponse($this->uid, $this->payload, $this->payload['reply']);
-                $this->updatePrivateMessageStatus($account, $friend, $after_reply, $newMsgIds ?? []);
+            if ($this->allMessagesAlreadyHandled($newMsgIds)) {
+                $this->setLog('重复消息已处理过，跳过本次回复:' . json_encode(array_values($newMsgIds)), 'msg');
                 return;
+            }
+
+            // 文字里的手机号/微信号进采集加微；长链接不当微信号，走 AI
+            $autoStrategy = $this->autoAddWechatOperation($account, $newMsgIds ?? [], $content);
+            $autoMatchedIds = $autoStrategy['matched_ids'] ?? [];
+            $autoAfterReply = (string)($autoStrategy['after_reply'] ?? '');
+            $autoDeferred = [];
+            if (!empty($autoMatchedIds)) {
+                $this->setLog('加微后回复:' . $this->payload['deviceId'], 'msg');
+                $after_reply = $autoAfterReply !== '' ? $autoAfterReply : '好的.老板稍等,马上加您';
+                $isCommentTask = ((int)$this->messageTaskType === 1);
+                $currentReplyMode = $isCommentTask ? (int)$account->comment_type : (int)$account->dm_type;
+                // 一次下发只保留一帧，部分命中时把固定话术并入本次 AI 回复
+                if (count($autoMatchedIds) < count(array_unique($newMsgIds ?? []))
+                    && $currentReplyMode === 1
+                    && (int)$this->appType === 1) {
+                    $autoDeferred = array_fill_keys($autoMatchedIds, $after_reply);
+                } else {
+                    $this->payload['reply'] = array(
+                        'type' => 1,
+                        'content' => [$after_reply],
+                        'link' => '',
+                        'targetRecipient' => $content['replyName'] ?? '',
+                        'lastMessageContent' => $content['replyContent'] ?? ''
+                    );
+                    $this->payload['type'] = 6;
+                    $this->sendResponse($this->uid, $this->payload, $this->payload['reply']);
+                    $this->updatePrivateMessageStatus($account, $friend, $after_reply, $newMsgIds ?? []);
+                    return;
+                }
             }
 
 
@@ -448,6 +466,22 @@ class MessageHandler extends BaseMessageHandler
                     $this->setLog('回复策略:', 'msg');
                     $this->setLog($reply, 'msg');
 
+                    if (!empty($autoDeferred) && (int)$reply->multiple_type !== 0) {
+                        $this->setLog('非逐条模式,固定话术整批回复', 'msg');
+                        $after_reply = $autoAfterReply !== '' ? $autoAfterReply : '好的.老板稍等,马上加您';
+                        $this->payload['reply'] = array(
+                            'type' => 1,
+                            'content' => [$after_reply],
+                            'link' => '',
+                            'targetRecipient' => $content['replyName'] ?? '',
+                            'lastMessageContent' => $content['replyContent'] ?? ''
+                        );
+                        $this->payload['type'] = 6;
+                        $this->sendResponse($this->uid, $this->payload, $this->payload['reply']);
+                        $this->updatePrivateMessageStatus($account, $friend, $after_reply, $newMsgIds ?? []);
+                        return;
+                    }
+
                     // 组装请求参数
                     $request = [
                         'uid' => $this->uid,
@@ -467,6 +501,7 @@ class MessageHandler extends BaseMessageHandler
                         'model' => $robot->model ?? 'deepseek',
                         'robot' => $robot->toArray(),
                         'newMsgIds' => $newMsgIds,
+                        'autoReplyMap' => $autoDeferred,
                         'replyStrategy' => $reply->toArray(),
                     ];
                     $keys = $this->checkCradKeyword($account, $request);
@@ -642,10 +677,24 @@ class MessageHandler extends BaseMessageHandler
                             $this->connection->multipleType = false;
                         } else {
                         $replyPairs = [];
+                        $attemptedType1 = false;
                         foreach ($messages as $message) {
                             $this->keepDeviceHeartbeat();
+                            $messageId = (int)$message['id'];
+                            if (isset($request['autoReplyMap'][$messageId])) {
+                                $autoReply = (string)$request['autoReplyMap'][$messageId];
+                                array_push($this->connection->replyMessage, $autoReply);
+                                $replyPairs[$messageId] = $autoReply;
+                                $this->updatePrivateMessageStatus($account, $friend, $autoReply, [$messageId]);
+                                continue;
+                            }
                             $request['message'] = $message['message_content'];
                             list($request['message'], $messageType) = $this->parseContent($request['message']);
+                            $skipReason = XhsPrivateMessageInboundFilter::skipReason((string)$request['message'], (int)$messageType);
+                            if ($skipReason !== null) {
+                                $this->skipInboundPrivateMessage($account, $friend, $message, $skipReason);
+                                continue;
+                            }
                             if ($reply->image_enable == 1 && $messageType === 2) {
                                 $this->setLog('图片回复' . $this->payload['deviceId'], 'msg');
                                 $imageReply = '';
@@ -692,6 +741,12 @@ class MessageHandler extends BaseMessageHandler
                                 continue;
                             }
 
+                            if (!XhsPrivateMessageInboundFilter::isType1Text((string)$request['message'], (int)$messageType)) {
+                                $this->skipInboundPrivateMessage($account, $friend, $message, '非 type 1 文本');
+                                continue;
+                            }
+
+                            $attemptedType1 = true;
                             $beforeReplyCount = count($this->connection->replyMessage);
                             $matchAccount = $this->regularAccountKeyword($account, $request);
                             if ($matchAccount) {
@@ -734,9 +789,11 @@ class MessageHandler extends BaseMessageHandler
                             ]);
                         }
                         $this->setLog('回复消息数组', 'msg');
-                        $this->connection->replyMessage = array_values(array_filter($this->connection->replyMessage));
+                        $this->connection->replyMessage = XhsPrivateMessageInboundFilter::dedupeConsecutive(
+                            array_values(array_filter($this->connection->replyMessage))
+                        );
                         $this->setLog($this->connection->replyMessage, 'msg');
-                        if (empty($this->connection->replyMessage)) {
+                        if (empty($this->connection->replyMessage) && $attemptedType1) {
                             $this->connection->replyMessage = array(
                                 '未找到相关回复,请详细说明您的问题,我们会尽快为您解答'
                             );
@@ -798,7 +855,7 @@ class MessageHandler extends BaseMessageHandler
                                 $message_logs = array();
                                 foreach ($messages as $message) {
                                     list($message['message_content'], $messageType) = $this->parseContent($message['message_content']);
-                                    if (!empty($message['message_content'])) {
+                                    if (XhsPrivateMessageInboundFilter::isType1Text((string)$message['message_content'], (int)$messageType)) {
                                         array_push($message_logs, array(
                                             'role' => 'user',
                                             'content' => $message['message_content']
@@ -806,12 +863,25 @@ class MessageHandler extends BaseMessageHandler
                                     }
                                 }
 
-                                $this->parseAiPrompt($robot, $request, $message_logs);
+                                if (empty($message_logs)) {
+                                    $this->setLog('合并回复跳过：本批无 type 1 文本', 'msg');
+                                } else {
+                                    $this->parseAiPrompt($robot, $request, $message_logs);
+                                }
                             } else if ($reply->multiple_type == 2) { //仅回复最后一条
-                                $lastMessage = $messages[count($messages) - 1]['message_content'];
-
-                                $request['message'] = $lastMessage;
-                                list($request['message'], $messageType) = $this->parseContent($request['message']);
+                                $lastEligible = $this->lastEligibleInboundMessage($messages, $reply);
+                                if ($lastEligible === null) {
+                                    $this->setLog('仅回复最后一条跳过：本批无 type 1 文本', 'msg');
+                                    SvPrivateMessage::where('id', 'in', array_column($messages, 'id'))->update([
+                                        'is_reply' => 1,
+                                        'update_time' => time()
+                                    ]);
+                                    $this->setLog('删除定时器:', 'msg');
+                                    Timer::del($this->connection->timerId);
+                                    return;
+                                }
+                                $request['message'] = $lastEligible['text'];
+                                $messageType = $lastEligible['type'];
                                 if ($reply->image_enable == 1 && $messageType === 2) {
                                     $imageReply = '';
                                     if (isset($reply->image_reply_type) && in_array($reply->image_reply_type, [1, 2])) {
@@ -856,6 +926,16 @@ class MessageHandler extends BaseMessageHandler
                                     return;
                                 }
 
+                                if (!XhsPrivateMessageInboundFilter::isType1Text((string)$request['message'], (int)$messageType)) {
+                                    $this->setLog('仅回复最后一条跳过：非 type 1 文本', 'msg');
+                                    SvPrivateMessage::where('id', 'in', array_column($messages, 'id'))->update([
+                                        'is_reply' => 1,
+                                        'update_time' => time()
+                                    ]);
+                                    $this->setLog('删除定时器:', 'msg');
+                                    Timer::del($this->connection->timerId);
+                                    return;
+                                }
 
                                 $matchAccount = $this->regularAccountKeyword($account, $request);
                                 if ($matchAccount) {
@@ -964,154 +1044,188 @@ class MessageHandler extends BaseMessageHandler
         }
     }
 
-    private function autoAddWechatOperation(array $payload, SvAccount $account)
+    private function autoAddWechatOperation(SvAccount $account, array $msgIds, array $content = []): array
     {
+        $result = ['after_reply' => '', 'matched_ids' => []];
         try {
             $this->setLog('----------autoAddWechatOperation-----------', 'msg');
-            // $platformType = $this->PlatformTypeEn[$this->payload['appType'] ?? 3] ?? 'xhs';
-            // $accountNo = $this->service->getRedis()->get("xhs:{$this->payload['deviceId']}:{$platformType}:accountNo");
-            // if (empty($accountNo)) {
-            //     $this->setLog('设备未更新账号信息,请先更新账号信息', 'msg');
-            //     return;
-            // }
-
             $accountWechat = SvAccount::where('device_code', $account['device_code'])->where('type', 1)->where('user_id', $account['user_id'])->order('id', 'desc')->limit(1)->findOrEmpty();
             if ($accountWechat->isEmpty()) {
-                $this->setLog('账号未绑定微信,请先绑定微信:' . Db::getLastSql(), 'msg');
-                return [false, []];
+                $this->setLog('账号未绑定微信,仍采集号码,稍后需绑微信才能自动加好友:' . Db::getLastSql(), 'msg');
             }
-
-
-            // $strategy = SvAddWechatStrategy::where('device_code', $this->payload['deviceId'])->where('account', $account['account'])->where('user_id', $account['user_id'])->limit(1)->findOrEmpty();
-            // if ($strategy->isEmpty()) {
-            //     $strategy = [
-            //         "account_type" => 3,
-            //         "wechat_enable" => 0,
-            //         "wechat_reg_type" => 0,
-            //         "wechat_id" => '',
-            //         "remark" => '您好',
-            //         'after_reply' => '好的.老板稍等,马上加您'
-            //     ];
-            // }
 
             $strategy = [
                 'user_id' => $account['user_id'],
-                "account_type" => $account['type'],
-                "wechat_enable" => 1,
-                "wechat_reg_type" => 0,
-                "wechat_id" => $accountWechat->account,
-                "remark" => '您好',
+                'account_type' => $account['type'],
+                'wechat_enable' => 1,
+                'wechat_reg_type' => 0,
+                'wechat_id' => $accountWechat->isEmpty() ? '' : (string)$accountWechat->account,
+                'remark' => '您好',
                 'after_reply' => '好的.老板稍等,马上加您'
             ];
-
-
             $this->setLog($strategy, 'msg');
-            if ($strategy['wechat_enable'] == 1) {
 
-                $wechatPattern = '/[a-zA-Z][a-zA-Z0-9_-]{5,19}/';
-                $phonePattern = '/1[3-9]\d{9}/';
-                $pattern = '/(?:[a-zA-Z][a-zA-Z0-9_-]{5,19}|1[3-9]\d{9})/';
+            $messages = $this->resolveAddWechatMessages($account, $msgIds, $content);
+            if ($messages === []) {
+                return $result;
+            }
 
-                $replyContent = is_array($payload['replyContent']) ? $payload['replyContent'] : explode("\n", $payload['replyContent']);
-                $blacklist = array();
+            $blacklist = array();
+            $matchedIds = [];
+            foreach ($messages as $message) {
+                list($messageContent, $messageType) = $this->parseContent((string)($message['message_content'] ?? ''));
+                if ($messageType === 2) {
+                    continue;
+                }
+                $messageContent = str_replace(["加vx", "加VX", "加v", "加V", "加wx", "加WX", "+wx", "+WX", "+vx", "+VX", "+v", "+V"], '', $messageContent);
 
-                $isInWechat = false;
-                foreach ($replyContent  as $key => $content) {
-                    list($content, $messageType) = $this->parseContent($content);
-                    $content = str_replace(["加vx", "加VX", "加v", "加V", "加wx", "加WX", "+wx", "+WX", "+vx", "+VX", "+v", "+V"], '', $content);
-                    if ($messageType === 2) {
+                $hasValidContact = false;
+                foreach ($this->extractAddWechatContacts($messageContent, (int)$strategy['wechat_reg_type']) as $userWechatNo) {
+                    if ($userWechatNo === '' || in_array(strtolower($userWechatNo), $blacklist)) {
+                        $this->setLog('忽略字符串', 'msg');
                         continue;
                     }
-                    $matchs = [];
-                    if ($strategy['wechat_reg_type'] == 0) {
-                        preg_match_all($pattern, $content, $matchs, PREG_SET_ORDER);
-                    } else {
-                        if ($strategy['wechat_reg_type'] == 1) {
-                            preg_match_all($wechatPattern, $content, $matchs);
-                        }
-                        if ($strategy['wechat_reg_type'] == 2) {
-                            preg_match_all($phonePattern, $content, $matchs);
-                        }
+
+                    if (ServiceContactFilter::isServiceContact($userWechatNo)) {
+                        $this->setLog($userWechatNo . ' 属官方服务号已忽略', 'msg');
+                        continue;
                     }
 
-                    if (!empty($matchs)) {
-                        $isInWechat = true;
-                        foreach ($matchs as $match) {
-                            $this->setLog($match, 'msg');
-                            if (empty($match)) {
-                                continue;
-                            }
-                            $userWechatNo = trim((string)$match[0]);
-                            $this->setLog($userWechatNo, 'msg');
+                    $hasValidContact = true;
+                    $userId = (int)$account['user_id'];
+                    $addLockValue = SvSphClueDedupService::claimAddWechatContact($userId, $userWechatNo);
+                    if ($addLockValue === null) {
+                        $this->setLog($userWechatNo . '该账号已有加微记录,仍按加微命中回复', 'msg');
+                        continue;
+                    }
 
-                            if ($userWechatNo === '' || in_array(strtolower($userWechatNo), $blacklist)) {
-                                $this->setLog('忽略字符串', 'msg');
-                                continue;
-                            }
-
-                            if (ServiceContactFilter::isServiceContact($userWechatNo)) {
-                                $this->setLog($userWechatNo . ' 属官方服务号已忽略', 'msg');
-                                continue;
-                            }
-
-                            $userId = (int)$account['user_id'];
-                            $addLockValue = SvSphClueDedupService::claimAddWechatContact($userId, $userWechatNo);
-                            if ($addLockValue === null) {
-                                $this->setLog($userWechatNo . '该账号已有加微记录,忽略', 'msg');
-                                continue;
-                            }
-
-                            try {
-                                $record = [
-                                    'user_id' => $userId,
-                                    'device_code' => $account['device_code'],
-                                    'channel' => (int)$account['type'] === 1 ? 2 : $account['type'],
-                                    'account' => $account['account'],
-                                    'account_type' => $account['type'],
-                                    'user_account' => $payload['replyName'],
-                                    'original_message' => $content,
-                                    'reg_wechat' => $userWechatNo,
-                                    'wechat_no' => $accountWechat->account,
-                                    'wechat_name' => $accountWechat->nickname,
-                                    'action' => 1,
-                                    'status' => 4,
-                                    'result' => '待执行添加好友',
-                                    'task_id' => time() . rand(100, 9999),
-                                    'create_time' => time(),
-                                ];
-                                $this->setLog($record, 'msg');
-                                SvAddWechatRecord::create($record);
-                                AiWechatLog::create([
-                                    'user_id' => $userId,
-                                    'wechat_id' => $accountWechat->account,
-                                    'friend_id' => $userWechatNo,
-                                    'log_type' => AiWechatLog::TYPE_ACCEPT_FRIEND,
-                                    'create_time' => time(),
-                                ]);
-                            } finally {
-                                SvSphClueDedupService::releaseAddWechatContact($userId, $userWechatNo, $addLockValue);
-                            }
+                    try {
+                        $record = [
+                            'user_id' => $userId,
+                            'device_code' => $account['device_code'],
+                            'channel' => (int)$account['type'] === 1 ? 2 : $account['type'],
+                            'account' => $account['account'],
+                            'account_type' => $account['type'],
+                            'user_account' => (string)($content['replyName'] ?? ''),
+                            'original_message' => $messageContent,
+                            'reg_wechat' => $userWechatNo,
+                            'wechat_no' => $strategy['wechat_id'],
+                            'wechat_name' => $accountWechat->isEmpty() ? '' : (string)$accountWechat->nickname,
+                            'action' => 1,
+                            'status' => 4,
+                            'result' => '待执行添加好友',
+                            'exec_type' => 1,
+                            'task_id' => time() . rand(100, 9999),
+                            'create_time' => time(),
+                        ];
+                        $this->setLog($record, 'msg');
+                        SvAddWechatRecord::create($record);
+                        if ($strategy['wechat_id'] !== '') {
+                            AiWechatLog::create([
+                                'user_id' => $userId,
+                                'wechat_id' => $strategy['wechat_id'],
+                                'friend_id' => $userWechatNo,
+                                'log_type' => AiWechatLog::TYPE_ACCEPT_FRIEND,
+                                'create_time' => time(),
+                            ]);
                         }
+                    } finally {
+                        SvSphClueDedupService::releaseAddWechatContact($userId, $userWechatNo, $addLockValue);
                     }
                 }
 
-                if ($isInWechat && isset($strategy['after_reply'])) {
-                    return [true, $strategy];
+                if ($hasValidContact) {
+                    $matchedIds[(int)($message['id'] ?? 0)] = true;
                 }
             }
 
-            return [false, []];
+            if (!empty($matchedIds)) {
+                $result['after_reply'] = (string)$strategy['after_reply'];
+                $result['matched_ids'] = array_values(array_filter(array_keys($matchedIds), static function ($id) {
+                    return (int)$id > 0;
+                }));
+                if ($result['matched_ids'] === [] && $msgIds !== []) {
+                    $result['matched_ids'] = array_values(array_unique(array_filter(array_map('intval', $msgIds))));
+                }
+            }
+            return $result;
         } catch (\Throwable $e) {
             $this->setLog('异常信息' . $e, 'msg');
-
             $this->payload['reply'] = "异常信息:" . $e->getMessage();
             $this->payload['code'] =  WorkerEnum::MSG_ERROR_CODE;
             $this->payload['type'] = 'error';
             $this->sendError($this->connection,  $this->payload);
-            $this->sendErrorResponse($payload, $this->payload['reply']);
+            $this->sendErrorResponse($content, $this->payload['reply']);
         }
 
-        return [false, []];
+        return $result;
+    }
+
+    /**
+     * 优先用设备上报原文抽号；库记录仅作 id 对齐。长链接在提取器里剔除。
+     * @param array<int, mixed> $msgIds
+     * @param array<string, mixed> $content
+     * @return list<array{id:int,message_content:string}>
+     */
+    private function resolveAddWechatMessages(SvAccount $account, array $msgIds, array $content): array
+    {
+        $msgIds = array_values(array_unique(array_filter(array_map('intval', $msgIds))));
+        $dbByContent = [];
+        if ($msgIds !== []) {
+            $rows = SvPrivateMessage::where('user_id', $account['user_id'])
+                ->where('account', $account['account'])
+                ->where('type', $account['type'])
+                ->where('id', 'in', $msgIds)
+                ->order('id asc')
+                ->select()
+                ->toArray();
+            foreach ($rows as $row) {
+                $key = trim((string)($row['message_content'] ?? ''));
+                if ($key === '') {
+                    continue;
+                }
+                $dbByContent[$key][] = (int)($row['id'] ?? 0);
+            }
+        }
+
+        $payloadItems = [];
+        $replyContent = $content['replyContent'] ?? [];
+        if (!is_array($replyContent)) {
+            $replyContent = explode("\n", (string)$replyContent);
+        }
+        foreach (array_values($replyContent) as $raw) {
+            $raw = trim((string)$raw);
+            if ($raw === '') {
+                continue;
+            }
+            $id = 0;
+            if (!empty($dbByContent[$raw])) {
+                $id = (int)array_shift($dbByContent[$raw]);
+            }
+            $payloadItems[] = [
+                'id' => $id,
+                'message_content' => $raw,
+            ];
+        }
+        if ($payloadItems !== []) {
+            return $payloadItems;
+        }
+
+        $items = [];
+        foreach ($dbByContent as $messageContent => $ids) {
+            foreach ($ids as $id) {
+                $items[] = [
+                    'id' => (int)$id,
+                    'message_content' => (string)$messageContent,
+                ];
+            }
+        }
+        return $items;
+    }
+
+    private function extractAddWechatContacts(string $content, int $regType): array
+    {
+        return WechatContactExtractor::contacts($content, $regType);
     }
 
     /**
@@ -1145,6 +1259,53 @@ class MessageHandler extends BaseMessageHandler
         } catch (\Exception $e) {
             $this->setLog('updatePrivateMessageStatus' . $e, 'error');
         }
+    }
+
+    /**
+     * 同一批入站消息是否都已处理过（已标记回复或已有回复内容）。
+     * 设备会把同一条评论重复上报，messageId 变化时只能靠内容去重命中，命中后不再重复生成回复。
+     */
+    private function allMessagesAlreadyHandled(array $msgIds): bool
+    {
+        $ids = XhsPrivateMessageReplyAllocator::normalizeMsgIds($msgIds);
+        if (empty($ids)) {
+            return false;
+        }
+        $total = SvPrivateMessage::where('id', 'in', $ids)
+            ->where('type', $this->appType)
+            ->count();
+        if ($total <= 0) {
+            return false;
+        }
+        $handled = SvPrivateMessage::where('id', 'in', $ids)
+            ->where('type', $this->appType)
+            ->where(function ($query) {
+                $query->where('is_reply', 1)->whereOr('reply_content', '<>', '');
+            })
+            ->count();
+        return (int)$handled === (int)$total;
+    }
+
+    /**
+     * 模型有时会把「不予回应/合规风险/防违规指南」之类的内部判定当正文输出，
+     * 这类内容不能直接发到评论区/私信，命中即拦截。
+     */
+    private function isMetaReplyContent($content): bool
+    {
+        $contents = is_array($content) ? $content : [$content];
+        $keywords = ['不予回应', '合规风险', '防违规指南', '仅输出正文'];
+        foreach ($contents as $item) {
+            if (!is_string($item) && !is_numeric($item)) {
+                continue;
+            }
+            $text = (string)$item;
+            foreach ($keywords as $keyword) {
+                if (mb_stripos($text, $keyword) !== false) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -1197,21 +1358,20 @@ class MessageHandler extends BaseMessageHandler
                             continue;
                         }
                     }
-                    if ($clientMsgId === '') {
-                        $existIds = XhsPrivateMessageWriteGuard::findInboundIdsByContentTimer(
-                            $deviceCode,
-                            $accountName,
-                            $friendId,
-                            $type,
-                            (string)($_message ?? ''),
-                            (string)($content['replyTime'] ?? '')
-                        );
-                        if (!empty($existIds)) {
-                            foreach ($existIds as $existId) {
-                                array_push($ids, $existId);
-                            }
-                            continue;
+                    // 设备 messageId 是自增序号，重发时会变，不能只靠它去重；内容+时间必须兜底
+                    $existIds = XhsPrivateMessageWriteGuard::findInboundIdsByContentTimer(
+                        $deviceCode,
+                        $accountName,
+                        $friendId,
+                        $type,
+                        (string)($_message ?? ''),
+                        (string)($content['replyTime'] ?? '')
+                    );
+                    if (!empty($existIds)) {
+                        foreach ($existIds as $existId) {
+                            array_push($ids, $existId);
                         }
+                        continue;
                     }
                     $row = [
                         'user_id' => $account['user_id'],
@@ -1238,18 +1398,17 @@ class MessageHandler extends BaseMessageHandler
                     array_push($ids, $result->id);
                 }
             } else {
-                if ($clientMsgId === '') {
-                    $existIds = XhsPrivateMessageWriteGuard::findInboundIdsByContentTimer(
-                        $deviceCode,
-                        $accountName,
-                        $friendId,
-                        $type,
-                        (string)($content['replyContent'] ?? ''),
-                        (string)($content['replyTime'] ?? '')
-                    );
-                    if (!empty($existIds)) {
-                        return $existIds;
-                    }
+                // 设备 messageId 是自增序号，重发时会变，不能只靠它去重；内容+时间必须兜底
+                $existIds = XhsPrivateMessageWriteGuard::findInboundIdsByContentTimer(
+                    $deviceCode,
+                    $accountName,
+                    $friendId,
+                    $type,
+                    (string)($content['replyContent'] ?? ''),
+                    (string)($content['replyTime'] ?? '')
+                );
+                if (!empty($existIds)) {
+                    return $existIds;
                 }
                 $row = [
                     'user_id' => $account['user_id'],
@@ -2008,11 +2167,39 @@ LUA;
 
     private function parseContent(string $content): array
     {
-        $content = explode(" && ", $content);
-        return [
-            $content[0],
-            isset($content[1]) ? (int)$content[1] : 1
-        ];
+        return XhsPrivateMessageInboundFilter::parse($content);
+    }
+
+    /**
+     * 从后往前找可回复入站：开了策略的图片/语音，否则 type 1 文本。
+     *
+     * @param list<array<string, mixed>> $messages
+     * @return array{text: string, type: int}|null
+     */
+    private function lastEligibleInboundMessage(array $messages, SvReplyStrategy|SvWechatStrategy $reply): ?array
+    {
+        for ($i = count($messages) - 1; $i >= 0; $i--) {
+            [$text, $type] = $this->parseContent((string)($messages[$i]['message_content'] ?? ''));
+            if ((int)$reply->image_enable === 1 && $type === XhsPrivateMessageInboundFilter::TYPE_IMAGE) {
+                return ['text' => $text, 'type' => $type];
+            }
+            if ((int)$reply->voice_enable === 1 && $type === XhsPrivateMessageInboundFilter::TYPE_VOICE) {
+                return ['text' => $text, 'type' => $type];
+            }
+            if (XhsPrivateMessageInboundFilter::isType1Text($text, $type)) {
+                return ['text' => $text, 'type' => $type];
+            }
+        }
+        return null;
+    }
+
+    private function skipInboundPrivateMessage($account, $friend, array $message, string $reason): void
+    {
+        $id = (int)($message['id'] ?? 0);
+        $this->setLog('逐条回复跳过：' . $reason . ' id=' . $id, 'msg');
+        if ($id > 0) {
+            $this->updatePrivateMessageStatus($account, $friend, '', [$id]);
+        }
     }
 
     private function normalizeReplyContents(mixed $messageList): array
@@ -2124,6 +2311,23 @@ LUA;
     protected function send(array $request)
     {
         try {
+            $replyContent = $request['message_list'] ?? ($request['message'] ?? '');
+            if ($this->isMetaReplyContent($replyContent)) {
+                $this->setLog('AI回复命中内部拒答标记，已拦截不发送', 'msg');
+                $this->setLog($replyContent, 'msg');
+                $ids = XhsPrivateMessageReplyAllocator::normalizeMsgIds($request['newMsgIds'] ?? []);
+                if (!empty($ids)) {
+                    SvPrivateMessage::where('id', 'in', $ids)->where('is_reply', 0)->update([
+                        'is_reply' => 1,
+                        'update_time' => time(),
+                    ]);
+                }
+                $this->payload['type'] = WorkerEnum::DEFAULT_TEXT;
+                $this->payload['reply'] = '本条消息不回复';
+                $this->payload['code'] = WorkerEnum::NOT_SUPPORT;
+                $this->sendError($this->connection, $this->payload);
+                return;
+            }
             $this->addReplyMessage($request);
             $payload = $request['payload'];
             $this->setLog($request, 'msg');
@@ -2254,22 +2458,29 @@ LUA;
     }
 
     /**
-     * 回复必须投到上传请求的那条连接上。同一设备可能同时挂着多条 socket
-     * （2026-11-24 971 实测：生成期间 App 另开一条新连接，两条并存，
-     * Redis 里的设备绑定被新连接覆盖），按绑定投递会把回复发到另一条连接，
-     * App 收下也不执行。上传连接断了才退回设备当前绑定。
+     * 回复优先跟随设备当前绑定。长调模期间 App 会另开新连接并顶掉旧连接，
+     * 服务端以最新连接为准并迁移设备消息监听；上传连接此刻即使仍是
+     * ESTABLISHED，也已不是 App 在用的那条，按它投递回复会丢失。
+     * 只有绑定仍是上传连接时才按上传连接投递。
      */
     private function replyTargetUid(): string
     {
-        if (isset($this->connection) && $this->isConnectionOpen($this->connection)) {
-            return (string)$this->connection->uid;
+        $uploadUid = isset($this->connection) ? (string)$this->connection->uid : '';
+        $liveUid = $this->liveDeviceUid();
+
+        if ($liveUid !== '' && $liveUid !== $uploadUid) {
+            $this->setLog('设备连接已更换，改投当前连接:' . $liveUid . '（原:' . $uploadUid . '）', 'msg');
+            return $liveUid;
         }
 
-        $uid = $this->liveDeviceUid();
-        if ($uid !== '') {
-            $this->setLog('上传连接已断开，改投设备当前连接:' . $uid, 'msg');
+        if ($uploadUid !== '' && $this->isConnectionAlive($this->connection)) {
+            return $uploadUid;
         }
-        return $uid;
+
+        if ($liveUid !== '') {
+            $this->setLog('上传连接已断开，改投设备当前连接:' . $liveUid, 'msg');
+        }
+        return $liveUid;
     }
 
     private function isConnectionOpen($connection): bool
@@ -2281,6 +2492,33 @@ LUA;
             return (int)$connection->getStatus() === (int)$established;
         } catch (\Throwable $e) {
             return false;
+        }
+    }
+
+    /**
+     * 事件循环被 curl 阻塞时 onClose 不会及时派发，status 仍是 ESTABLISHED。
+     * 用 MSG_PEEK 探测对端是否已发 FIN：空读且 feof 为真即僵尸连接；
+     * MSG_PEEK 不消费数据，不影响正常帧解析。
+     */
+    private function isConnectionAlive($connection): bool
+    {
+        if (!$this->isConnectionOpen($connection)) {
+            return false;
+        }
+
+        try {
+            $socket = $connection->getSocket();
+            if (!is_resource($socket)) {
+                return false;
+            }
+
+            $peek = @stream_socket_recvfrom($socket, 1, STREAM_PEEK);
+            if ($peek === '' && @feof($socket)) {
+                return false;
+            }
+            return true;
+        } catch (\Throwable $e) {
+            return $this->isConnectionOpen($connection);
         }
     }
 

@@ -1,0 +1,1 @@
+import{_ as o}from"./chat-msg-item.vue.9ca4ad78.js";import"./entry.1cb59fdd.js";import"./el-avatar.bf5d7e23.js";import"./useHandle.5026ef65.js";import"./person_wechat.215849d1.js";import"./index.b7cb110d.js";export{o as default};

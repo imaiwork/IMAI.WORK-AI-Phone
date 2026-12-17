@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace app\common\workerman\rpa;
 
+use app\common\enum\DeviceEnum;
 use app\common\model\sv\SvAccount;
 use app\common\model\sv\SvDevice;
+use app\common\service\device\TaskAckStore;
 use app\common\service\log\ThinkFileLogDir;
+use app\common\service\ToolsCurlProgressHook;
 use app\common\workerman\rpa\Routing\HandlerRegistry;
 use app\common\workerman\rpa\Support\ChannelBus;
 use app\common\workerman\rpa\Support\ConnectionRepository;
@@ -53,6 +56,9 @@ class RpaSocketService
 
     /** 最近一次强制重建尝试的时间戳：兜底自检与守卫重建共用冷却窗口 */
     private int $lastRebuildAttemptAt = 0;
+
+    /** 最近一次 curl 阻塞期间补发设备心跳的时间戳 */
+    private int $lastHeartbeatPumpAt = 0;
 
     public function __construct(Worker $object)
     {
@@ -253,6 +259,14 @@ class RpaSocketService
         $message = null;
         try {
             $message = json_decode($data, true);
+            if (is_array($message) && (int)($message['type'] ?? -1) === 2000) {
+                $ackedRaw = is_string($message['content'] ?? null) ? $message['content'] : '';
+                $acked = $ackedRaw !== '' ? json_decode($ackedRaw, true) : null;
+                $this->setLog('App ACK: 内层type=' . (is_array($acked) ? ($acked['type'] ?? '?') : '非JSON')
+                    . ' messageId=' . (is_array($acked) ? ($acked['messageId'] ?? '?') : '?')
+                    . ' 长度=' . strlen($ackedRaw) . ' uid=' . $uid, 'msg');
+                $this->recordTaskAck(is_array($acked) ? $acked : []);
+            }
             [$type, $payload] = $this->messageValidator->validate($connection, $message);
             if ($type === 'continue') {
                 return;
@@ -289,6 +303,36 @@ class RpaSocketService
             $message['reply'] = $e->getMessage();
             $this->sendError($uid, $message);
         }
+    }
+
+    /**
+     * App 的 type=2000 回包会原样回显收到的消息，据此确认截流获客任务已送达设备。
+     */
+    private function recordTaskAck(array $inner): void
+    {
+        $type = (int)($inner['type'] ?? 0);
+        if (!in_array($type, [
+            DeviceEnum::TASK_COMMENT_TO_COMMENT,
+            DeviceEnum::TASK_COMMENT_TO_MSG,
+            DeviceEnum::TASK_COMMENT_TO_MARK_CLUE,
+        ], true)) {
+            return;
+        }
+
+        $content = $inner['content'] ?? null;
+        $payload = is_array($content) ? $content : (is_string($content) ? json_decode($content, true) : null);
+        if (!is_array($payload)) {
+            return;
+        }
+
+        $taskId = (int)($payload['task_id'] ?? 0);
+        $deviceCode = trim((string)($inner['deviceId'] ?? ''));
+        if ($taskId <= 0 || $deviceCode === '') {
+            return;
+        }
+
+        TaskAckStore::markAcked($deviceCode, $type, $taskId);
+        $this->setLog("任务ACK: device={$deviceCode} type={$type} task_id={$taskId}", 'msg');
     }
 
     public function onClose(TcpConnection $connection): bool
@@ -427,6 +471,12 @@ class RpaSocketService
         $this->worker->devices = new DeviceIndex($this->repository, (int)$worker->id);
         $this->subscribeWorkerChannel((int)$worker->id);
         $this->setLog("连接workerId [{$worker->id}] 已启动, PID: " . getmypid(), 'info');
+
+        // 同步调模会阻塞事件循环，10s 心跳定时器停摆，App 约 50s 收不到心跳就重连，
+        // 重连后原连接上的待回复任务作废。借 curl 进度回调在阻塞期间补发心跳。
+        ToolsCurlProgressHook::set(function () use ($worker): void {
+            $this->pumpDeviceHeartbeats($worker);
+        });
 
         if ((int)$worker->id === 0) {
             $this->cleanupInvalidConnectionKeys();
@@ -569,17 +619,7 @@ class RpaSocketService
                     continue;
                 }
 
-                $connection->send(json_encode([
-                    'appType' => 0,
-                    'appVersion' => $connection->appversion,
-                    'content' => json_encode(array(
-                        'uid' => $uid,
-                        'workerId' => $worker->id,
-                    ), JSON_UNESCAPED_UNICODE),
-                    'deviceId' => $connection->deviceid,
-                    'messageId' => 0,
-                    'type' => 0,
-                ], JSON_UNESCAPED_UNICODE));
+                $connection->send($this->buildDeviceHeartbeatFrame($connection, $worker, (string)$uid));
             } catch (\Throwable $e) {
                 $this->setLog([
                     'msg' => '设备心跳检查异常',
@@ -590,6 +630,52 @@ class RpaSocketService
                 ], 'error');
             }
         }
+    }
+
+    /**
+     * curl 阻塞期间由进度回调驱动的心跳补发。
+     * 同步调模可能占住事件循环数十秒到数分钟，10s 定时器无法触发，
+     * 这里按 10s 节流给本 worker 的在线设备补心跳，防止 App 超时重连。
+     */
+    private function pumpDeviceHeartbeats(Worker $worker): void
+    {
+        $now = time();
+        if (($now - $this->lastHeartbeatPumpAt) < 10) {
+            return;
+        }
+        $this->lastHeartbeatPumpAt = $now;
+
+        $sent = 0;
+        foreach ($worker->uidConnections as $uid => $connection) {
+            try {
+                if (!$connection instanceof TcpConnection) {
+                    continue;
+                }
+                if (!isset($connection->clientType, $connection->lastHeartbeat) || $connection->clientType !== 'device') {
+                    continue;
+                }
+                $connection->send($this->buildDeviceHeartbeatFrame($connection, $worker, (string)$uid));
+                $sent++;
+            } catch (\Throwable $e) {
+                // 单个连接失败不影响其它设备
+            }
+        }
+        $this->setLog('阻塞期心跳泵补发:' . $sent . ' 个设备连接，workerId:' . $worker->id, 'heart');
+    }
+
+    private function buildDeviceHeartbeatFrame(TcpConnection $connection, Worker $worker, string $uid): string
+    {
+        return json_encode([
+            'appType' => 0,
+            'appVersion' => $connection->appversion,
+            'content' => json_encode(array(
+                'uid' => $uid,
+                'workerId' => $worker->id,
+            ), JSON_UNESCAPED_UNICODE),
+            'deviceId' => $connection->deviceid,
+            'messageId' => 0,
+            'type' => 0,
+        ], JSON_UNESCAPED_UNICODE);
     }
 
     public function onWorkerReload(Worker $worker): void

@@ -26,6 +26,7 @@ use app\common\service\ai\flow\CozeService;
 use app\common\service\ai\RankerService;
 use app\common\service\ai\VectorService;
 use app\common\service\ConfigService;
+use app\common\service\CopyGuard;
 use app\common\service\FileService;
 use app\common\service\WordsService;
 use Exception;
@@ -582,6 +583,7 @@ class KbChatService
         }
 
         // 角色指令
+        $messages[] = ['role' => 'system', 'content' => CopyGuard::promptBlock()];
         if ($this->robot['roles_prompt']) {
             $messages[] = ['role' => 'system', 'content' => $this->robot['roles_prompt']];
         }

@@ -19,6 +19,7 @@ use app\common\model\sv\SvDeviceTakeOverTask;
 use app\common\model\sv\SvDeviceTakeOverTaskAccount;
 use app\common\model\sv\SvDeviceTask;
 use app\common\model\sv\SvGroupBuyTaskAccount;
+use app\common\model\sv\SvLeadScrapingSetting;
 use app\common\model\sv\SvLeadScrapingSettingAccount;
 use app\common\model\sv\SvPublishSettingAccount;
 use app\common\model\sv\SvWechatStrategy;
@@ -202,8 +203,19 @@ class CalendarTaskLists extends BaseApiDataLists implements ListsSearchInterface
                         $taskinfo = SvDySearchTask::where('id', $item['sub_task_id'])->findOrEmpty()->toArray();
                         $item['name'] = $taskinfo['name'] ?? $item['task_name'];
                         break;
+                    case DeviceEnum::TASK_SOURCE_DY_COMMENT_LEADS:
+                        $taskinfo = SvLeadScrapingSettingAccount::where('id', $item['sub_task_id'])->findOrEmpty()->toArray();
+                        $item['name'] = $taskinfo['name'] ?? $item['task_name'];
+                        break;
+                    case DeviceEnum::TASK_SOURCE_DY_COMMENT_LEADS_WECHAT:
+                        $taskinfo = SvLeadScrapingSetting::where('id', $item['sub_task_id'])->findOrEmpty()->toArray();
+                        $item['name'] = $taskinfo['name'] ?? $item['task_name'];
+                        break;
                     default:
                         break;
+                }
+                if ($item['name'] === '' || $item['name'] === null) {
+                    $item['name'] = $item['task_name'] ?? '';
                 }
 
 

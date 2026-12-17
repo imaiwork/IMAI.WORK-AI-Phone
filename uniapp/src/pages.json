@@ -1297,7 +1297,8 @@
 				{
 					"path": "pages/custom_date/custom_date",
 					"style": {
-						"navigationBarTitleText": "自定义日期"
+						"navigationBarTitleText": "自定义日期",
+						"navigationStyle": "custom"
 					}
 				},
 				{
@@ -1516,6 +1517,16 @@
 				},
 				{
 					"path": "pages/create_account_search/create_account_search",
+					"style": {
+						"navigationStyle": "custom",
+						"disableScroll": true
+					},
+					"meta": {
+						"auth": true
+					}
+				},
+				{
+					"path": "pages/create_dy_comment_leads/create_dy_comment_leads",
 					"style": {
 						"navigationStyle": "custom",
 						"disableScroll": true

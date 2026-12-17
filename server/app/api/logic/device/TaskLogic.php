@@ -26,6 +26,7 @@ use app\common\model\sv\SvDeviceTaskLog;
 use app\common\model\sv\SvDySearchTask;
 use app\common\model\sv\SvDySearchTaskDevice;
 use app\common\model\sv\SvGroupBuyTaskAccount;
+use app\common\model\sv\SvLeadScrapingSetting;
 use app\common\model\sv\SvLeadScrapingSettingAccount;
 use app\common\model\sv\SvPublishSettingAccount;
 use app\common\model\sv\SvPublishSettingDetail;
@@ -47,6 +48,17 @@ class TaskLogic extends ApiLogic
 
     public static function add(array $data)
     {
+        // insertAll 按首行键顺序生成列、后续行按位置取值，各任务行的键顺序必须与首行一致
+        if (!empty($data)) {
+            $fields = array_keys(reset($data));
+            foreach ($data as $index => $row) {
+                $ordered = [];
+                foreach ($fields as $field) {
+                    $ordered[$field] = $row[$field] ?? null;
+                }
+                $data[$index] = $ordered;
+            }
+        }
         $result = SvDeviceTask::insertAll($data);
         if (!$result) {
             throw new \Exception('设备任务添加失败');
@@ -593,12 +605,22 @@ class TaskLogic extends ApiLogic
 
                     break;
                 case DeviceEnum::TASK_SOURCE_TOUCH:
+                case DeviceEnum::TASK_SOURCE_DY_COMMENT_LEADS:
 
                     $taskinfo = SvLeadScrapingSettingAccount::where('id', $params['sub_task_id'])->where('user_id', self::$uid)->findOrEmpty()->toArray();
                     if (!$taskinfo) {
                         throw new \Exception('自动截流任务不存在');
                     }
+                    if ((int)$source === DeviceEnum::TASK_SOURCE_DY_COMMENT_LEADS) {
+                        SvDeviceTask::where('user_id', self::$uid)
+                            ->where('source', DeviceEnum::TASK_SOURCE_DY_COMMENT_LEADS_WECHAT)
+                            ->where('sub_task_id', (int)$taskinfo['scraping_id'])
+                            ->select()
+                            ->delete();
+                    }
                     SvLeadScrapingSettingAccount::where('id', $params['sub_task_id'])->delete();
+                    break;
+                case DeviceEnum::TASK_SOURCE_DY_COMMENT_LEADS_WECHAT:
                     break;
                 case DeviceEnum::TASK_SOURCE_SAME_CITY_EXPOSURE:
                     $taskinfo = SvCityExposureTaskAccount::where('id', $params['sub_task_id'])->where('user_id', self::$uid)->findOrEmpty()->toArray();
@@ -792,6 +814,7 @@ class TaskLogic extends ApiLogic
                     break;
 
                 case DeviceEnum::TASK_SOURCE_TOUCH:
+                case DeviceEnum::TASK_SOURCE_DY_COMMENT_LEADS:
                     $taskinfo = SvLeadScrapingSettingAccount::where('id', $params['sub_task_id'])->where('user_id', self::$uid)->findOrEmpty()->toArray();
                     if (!$taskinfo) {
                         throw new \Exception('截流任务不存在');
@@ -898,6 +921,14 @@ class TaskLogic extends ApiLogic
                     break;
                 case DeviceEnum::TASK_SOURCE_DY_SEARCH_WECHAT:
                     $taskinfo = SvDySearchTask::where('id', $params['sub_task_id'])->where('user_id', self::$uid)->findOrEmpty()->toArray();
+                    if (!$taskinfo) {
+                        throw new \Exception('获客任务不存在');
+                    }
+                    $taskinfo['name'] = $taskinfo['name'] ?? ($task['task_name'] ?? '');
+                    $task['detail'] = $taskinfo;
+                    break;
+                case DeviceEnum::TASK_SOURCE_DY_COMMENT_LEADS_WECHAT:
+                    $taskinfo = SvLeadScrapingSetting::where('id', $params['sub_task_id'])->where('user_id', self::$uid)->findOrEmpty()->toArray();
                     if (!$taskinfo) {
                         throw new \Exception('获客任务不存在');
                     }
@@ -1046,6 +1077,7 @@ class TaskLogic extends ApiLogic
                     break;
 
                 case DeviceEnum::TASK_SOURCE_TOUCH:
+                case DeviceEnum::TASK_SOURCE_DY_COMMENT_LEADS:
                     //sv_lead_scraping_setting_account
                     $taskinfo = SvLeadScrapingSettingAccount::where('id', $params['sub_task_id'])->where('user_id', self::$uid)->findOrEmpty()->toArray();
                     if (!$taskinfo) {
@@ -1120,6 +1152,14 @@ class TaskLogic extends ApiLogic
                     }
                     $name = $params['name'] ?? $taskinfo['name'];
                     SvDySearchTask::where('id', $taskinfo['id'])->update(['name' => $name]);
+                    break;
+                case DeviceEnum::TASK_SOURCE_DY_COMMENT_LEADS_WECHAT:
+                    $taskinfo = SvLeadScrapingSetting::where('id', $params['sub_task_id'])->where('user_id', self::$uid)->findOrEmpty()->toArray();
+                    if (!$taskinfo) {
+                        throw new \Exception('获客任务不存在');
+                    }
+                    $name = $params['name'] ?? $taskinfo['name'];
+                    SvLeadScrapingSetting::where('id', $taskinfo['id'])->update(['name' => $name]);
                     break;
                 default:
 

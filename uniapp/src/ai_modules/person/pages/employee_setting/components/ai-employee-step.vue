@@ -1005,7 +1005,7 @@ const applyTrafficConfig = (data: Record<string, any>): void => {
     wxvLimit.value = toNumber(data.clue_max_number, 10);
 
     applyKeywordList(data.acquire_keywords, jlSearchWords, jlSearchMoreWords, {
-        visible: ["2024AI使用教程", "AI落地应用场景", "普通人怎么用AI提效"],
+        visible: ["AI使用教程", "AI落地应用场景", "普通人怎么用AI提效"],
         more: ["AI副业", "AI赚钱", "AI工具推荐", "AI变现"],
     });
 

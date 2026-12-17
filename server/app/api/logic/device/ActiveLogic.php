@@ -25,6 +25,11 @@ class ActiveLogic extends ApiLogic
         Db::startTrans();
         try {
             self::checkAutoDevice($params);
+            foreach ($params['accounts'] as $account) {
+                if ((int)$account['type'] === DeviceEnum::ACCOUNT_TYPE_XHS) {
+                    throw new \Exception('小红书暂不支持自动养号，请选择抖音或快手账号');
+                }
+            }
             TaskLogic::checkAccounts($params['accounts']);
 
             $is_overlap = $params['task_exec_type'] ?? 0;
@@ -48,8 +53,15 @@ class ActiveLogic extends ApiLogic
             $task = SvDeviceActive::create($params);
             $allTaskInstall = [];
             foreach ($accounts as $account) {
-                $find = SvAccount::where('account', $account['account'])->where('user_id', self::$uid)->limit(1)->find()->toArray();
-                $account = array_merge($account, $find);
+                $find = SvAccount::where('account', $account['account'])
+                    ->where('type', $account['type'])
+                    ->where('user_id', self::$uid)
+                    ->limit(1)
+                    ->findOrEmpty();
+                if ($find->isEmpty()) {
+                    throw new \Exception(DeviceEnum::getAccountTypeDesc($account['type']) . '账号' . $account['account'] . '不存在');
+                }
+                $account = array_merge($account, $find->toArray());
 
                 foreach ($times as $time) {
                     if ((int)$is_overlap === 0) {

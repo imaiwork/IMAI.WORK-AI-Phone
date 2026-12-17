@@ -130,6 +130,7 @@ import { TokensSceneEnum } from "@/enums/appEnums";
 import requestCancel from "@/utils/request/cancel";
 const props = defineProps<{
     modelValue: boolean;
+    scene?: string;
 }>();
 
 const emit = defineEmits<{
@@ -159,6 +160,8 @@ const isGenerated = computed(() => {
     return chatContentList.value.every((item) => item.status === "success");
 });
 
+const billingScene = computed(() => props.scene || TokensSceneEnum.SPH_AI_CLUE);
+
 const getToken = computed(() => {
     const token = userStore.getTokenByScene(TokensSceneEnum.SPH_AI_CLUE)?.score;
     return parseFloat(token) * currentPromptNum;
@@ -187,6 +190,7 @@ const generateClue = async (content: string) => {
             keyword: contentVal.value,
             targetCount: currentPromptNum,
             channelVersion: 2,
+            scene: billingScene.value,
         });
         chatContentList.value = results
             .filter((item: any) => item.indexOf("=") == -1)

@@ -7,6 +7,7 @@ namespace app\common\service\copywriting;
 use app\common\enum\ChatEnum;
 use app\common\model\chat\ModelsCost;
 use app\common\service\ConfigService;
+use app\common\service\CopyGuard;
 use app\common\service\ToolsService;
 use think\facade\Log;
 
@@ -170,6 +171,8 @@ class VideoPromptService
         // 标题行必须剥掉再往下走：这串正文最终是投给 seedance 的提示词，
         // 留着「【标题】xxx」模型大概率把它当画面文字画上去。
         [$title, $text] = self::extractTitle($text);
+        $title = CopyGuard::sanitizeText($title);
+        $text = CopyGuard::sanitizeText($text);
         if ($title === '') {
             $title = self::fallbackTitle($text);
         }
@@ -338,7 +341,9 @@ class VideoPromptService
 - 结尾一段【禁止】：水印、logo、二维码、画外音、额外文字、改变商品外观、风格突变。
 - 总字数 ≤ 900，超了先压描述，不许压口播。
 只输出标题行和提示词正文，不要任何其它说明。
-PROMPT;
+PROMPT
+            . "\n\n" . CopyGuard::promptBlock()
+            . "\n口播台词和字幕尤其禁止医疗功效承诺、绝对化用语和虚假权威。";
     }
 
     /**

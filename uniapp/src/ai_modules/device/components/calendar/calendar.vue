@@ -37,6 +37,8 @@
                             selected: selectedDate.includes(day.date),
                             today: day.isToday,
                             disabled: day.isDisabled,
+                            'past-selected':
+                                selectedDate.includes(day.date) && day.isDisabled && !day.isToday,
                         }"
                         v-for="(day, dayIndex) in week"
                         :key="dayIndex"
@@ -44,22 +46,27 @@
                         <view class="day-cell">
                             <text class="week-label">{{ weekDays[dayIndex] }}</text>
                             <text class="day-number">{{ day.day }}</text>
+                            <text
+                                v-if="selectedDate.includes(day.date) && day.isDisabled && !day.isToday"
+                                class="past-mark"
+                                >过</text
+                            >
                         </view>
                     </view>
                 </view>
             </view>
 
-            <view class="flex items-center justify-center pt-[12rpx] pb-[2rpx] active:opacity-60" @click="toggleExpand">
-                <view class="transition-transform duration-300" :class="isExpanded ? 'rotate-180' : 'rotate-0'">
-                    <u-icon name="arrow-down" color="#9CA3AF" size="22" />
-                </view>
+            <view
+                class="flex items-center justify-center gap-[6rpx] pt-[8rpx] pb-[4rpx] active:opacity-60"
+                @click="toggleExpand">
+                <text class="text-[22rpx] text-[#9CA3AF]">{{ isExpanded ? "收起" : "展开" }}</text>
+                <u-icon :name="isExpanded ? 'arrow-up' : 'arrow-down'" color="#9CA3AF" size="18" />
             </view>
         </view>
     </view>
 </template>
 
 <script setup lang="ts">
-import { isIOS } from "@/utils/client";
 
 interface Day {
     date: string;
@@ -75,12 +82,14 @@ interface Props {
     disabledDates?: string[];
     disabledDateMethod?: (date: Date) => boolean;
     isToday?: boolean;
+    defaultExpanded?: boolean;
 }
 const props = withDefaults(defineProps<Props>(), {
     multiSelect: false,
     disabledDates: () => [],
     disabledDateMethod: () => false,
     isToday: true,
+    defaultExpanded: false,
 });
 
 const disabledDatesSet = computed(() => new Set(props.disabledDates));
@@ -96,12 +105,12 @@ const currentYear = ref(new Date().getFullYear());
 const currentMonth = ref(new Date().getMonth() + 1);
 const selectedDate = ref<string[]>([]);
 
-const isExpanded = ref(false);
+const isExpanded = ref(props.defaultExpanded);
 
-const ROW_HEIGHT_PX = 52;
+const ROW_HEIGHT_PX = 58;
 
 const gridStyle = computed(() => {
-    const visibleRows = isExpanded.value ? weeks.value.length + 1 : 1;
+    const visibleRows = isExpanded.value ? Math.max(weeks.value.length, 1) : 1;
     return { maxHeight: `${visibleRows * ROW_HEIGHT_PX}px` };
 });
 
@@ -129,7 +138,7 @@ const normalizeInputDate = (dateStr: string): string => {
 };
 
 const toOutputDate = (dateStr: string): string => {
-    return isIOS() ? dateStr.replace(/-/g, "/") : dateStr;
+    return normalizeInputDate(dateStr);
 };
 
 watch(
@@ -380,15 +389,18 @@ onMounted(() => {
     @apply text-[#2B6EFF];
 }
 
-.selected .day-cell {
+.selected .day-cell,
+.selected.today .day-cell {
     @apply bg-[#2B6EFF];
 }
 
-.selected .week-label {
+.selected .week-label,
+.selected.today .week-label {
     @apply text-[#DBEAFE];
 }
 
-.selected .day-number {
+.selected .day-number,
+.selected.today .day-number {
     @apply text-white;
 }
 
@@ -407,5 +419,21 @@ onMounted(() => {
 
 .selected.today .day-cell {
     @apply bg-[#2B6EFF];
+}
+
+.past-selected .day-cell {
+    @apply bg-[#E5E7EB];
+}
+
+.past-selected .week-label {
+    @apply text-[#9CA3AF];
+}
+
+.past-selected .day-number {
+    @apply text-[#6B7280];
+}
+
+.past-mark {
+    @apply text-[16rpx] font-medium text-[#9CA3AF] mt-[2rpx] leading-none;
 }
 </style>

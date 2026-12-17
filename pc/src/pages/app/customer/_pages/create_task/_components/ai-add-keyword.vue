@@ -12,7 +12,7 @@
             <div class="absolute w-6 h-6 top-[18px] right-[18px] z-[22]" @click="close">
                 <close-btn />
             </div>
-            <div class="text-[15px] font-medium">AI添加检索关键词</div>
+            <div class="text-[15px] font-medium">{{ title }}</div>
             <div class="mt-4">
                 <ElSelect v-model="formData.targetCount" placeholder="请选择生成数量" class="!h-11" :show-arrow="false">
                     <ElOption
@@ -51,6 +51,14 @@ const props = defineProps({
         type: Number,
         default: CreateTypeEnum.VIDEO,
     },
+    scene: {
+        type: String,
+        default: "",
+    },
+    title: {
+        type: String,
+        default: "AI添加检索关键词",
+    },
 });
 
 const emit = defineEmits(["close", "success"]);
@@ -88,7 +96,10 @@ const { lockFn, isLock } = useLockFn(async () => {
         return;
     }
     try {
-        let data = await getAiKeywords(formData);
+        let data = await getAiKeywords({
+            ...formData,
+            ...(props.scene ? { scene: props.scene } : {}),
+        });
         if (data && data.length > 0) {
             data = data.filter((item: any) => item.indexOf("=") == -1).map((item: any) => item.trim());
         }

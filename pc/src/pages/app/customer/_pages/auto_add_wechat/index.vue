@@ -220,6 +220,7 @@ enum ExecTypeEnum {
 
 const LEAD_SOURCE_CRAWLING = "crawling";
 const LEAD_SOURCE_DY_SEARCH = "dy_search";
+const LEAD_SOURCE_DY_COMMENT_LEADS = "dy_comment_leads";
 
 const channelOptions = [
     { label: "小红书", value: AppTypeEnum.XHS },
@@ -238,6 +239,7 @@ const execTypeOptions = [
 const leadSourceOptions = [
     { label: "视频号获客", value: LEAD_SOURCE_CRAWLING },
     { label: "抖音搜寻获客", value: LEAD_SOURCE_DY_SEARCH },
+    { label: "抖音评论区获客", value: LEAD_SOURCE_DY_COMMENT_LEADS },
     ...channelOptions.flatMap((channel) =>
         execTypeOptions.map((execType) => ({
             label: `${channel.label}·${execType.label}`,
@@ -304,6 +306,9 @@ const getLeadSourceName = (row: Record<string, any>) => {
     }
     if (toTaskId(row.dy_search_task_id) > 0) {
         return "抖音搜寻获客";
+    }
+    if (toTaskId(row.dy_comment_leads_task_id) > 0) {
+        return "抖音评论区获客";
     }
     const channelName = getAppTypeName(row.channel);
     const execTypeName = getExecTypeName(row.exec_type);

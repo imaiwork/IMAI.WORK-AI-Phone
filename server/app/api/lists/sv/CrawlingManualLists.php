@@ -19,6 +19,7 @@ class CrawlingManualLists extends BaseApiDataLists implements ListsSearchInterfa
         2 => '获客任务引用',
         3 => '抖音获客任务引用',
         4 => '客资线索动态获取',
+        5 => '抖音评论区获客任务引用',
     ];
 
     public function setSearch(): array

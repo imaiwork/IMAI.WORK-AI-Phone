@@ -36,6 +36,7 @@ export function useMaterialStep(formData: FormData, taskType: Ref<TaskType>) {
     const { showUploadProgress, uploadMaterialList, uploadAndProcessFiles } = useUpload({
         count: VIDEO_CONFIG.limit,
         imageSize: VIDEO_CONFIG.size,
+        videoSize: VIDEO_CONFIG.size,
         fileAccept: VIDEO_CONFIG.format as unknown as string[],
         videoAccept: VIDEO_CONFIG.format as unknown as string[],
         fileSize: VIDEO_CONFIG.size,

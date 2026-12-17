@@ -15,6 +15,7 @@ use app\common\model\shanjian\ShanjianVideoTask;
 use app\common\model\sv\SvAccount;
 use app\common\model\wechat\AiWechatCircleTask;
 use app\common\model\wechat\AiWechatCircleTaskConfig;
+use app\common\service\CopyToneGuard;
 use Exception;
 
 /**
@@ -305,7 +306,7 @@ class AutoDeviceWechatCircleConfigLogic extends ApiLogic
                     $coze['sn'] = 3;
                     $coze['number'] = 1;
                     $coze['length'] = 80;
-                    $coze['keywords'] = "我的IP是" . $ipTalent . "，语气像" . $ipStyle . "。品牌信息：" . $basicInformation .
+                    $coze['keywords'] = CopyToneGuard::ipLead($ipTalent, (string)$ipStyle) . "品牌信息：" . $basicInformation .
                         "，目标客户：" . $targetCustomers . "。产品特点：" . $productServiceFeatures . "，品牌故事：" . $brandStory .
                         "。内容偏好：" . $contentPreferences . "，品牌成就与定位：" . $brandAchievementsPositioning .
                         "。账号阶段：" . $accountStage . "。";

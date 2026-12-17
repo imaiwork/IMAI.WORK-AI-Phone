@@ -334,4 +334,49 @@ class ApiLogic extends BaseLogic
         $rule->clue_content = $rule->getClueContent($persona);
         return $rule;
     }
+
+    /**
+     * 爆款追踪词生成入参：用人设全文，并写明必须贴着人设赛道出词。
+     * 「换一批」时把现有词当排除项，不当成可发散的方向，避免越换越跑题。
+     */
+    public static function buildHotWordsKeywords($persona, $personaRule): string
+    {
+        $profile = trim((string)($personaRule->clue_content ?? ''));
+        if ($profile === '' && method_exists($personaRule, 'getClueContent')) {
+            $profile = trim((string)$personaRule->getClueContent($persona));
+        }
+        if ($profile === '') {
+            $name = trim((string)($persona->persona_name ?? ''));
+            $desc = trim((string)($persona->persona_desc ?? ''));
+            $profile = trim($name . "\n" . $desc);
+        }
+
+        $exclude = [];
+        $raw = $personaRule->hot_words ?? [];
+        if (is_string($raw) && $raw !== '') {
+            $decoded = json_decode($raw, true);
+            $raw = (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) ? $decoded : preg_split('/[,，、]/u', $raw);
+        }
+        if (is_array($raw)) {
+            foreach ($raw as $word) {
+                $word = trim((string)$word);
+                if ($word !== '') {
+                    $exclude[] = $word;
+                }
+            }
+        }
+        $exclude = array_values(array_unique(array_slice($exclude, 0, 30)));
+
+        $parts = [
+            $profile,
+            '【任务】只为上述人设生成短视频平台可搜索的爆款追踪词。',
+            '必须紧扣该人设的行业、产品/服务、目标受众和内容方向。',
+            '禁止输出与人设主业无关的其他垂类热词。',
+            '词要短、像用户会拿去搜的，约10个，不要长句。',
+        ];
+        if ($exclude) {
+            $parts[] = '换一批时不要重复这些词，但仍须留在同一人设赛道：' . implode('、', $exclude);
+        }
+        return implode("\n", $parts);
+    }
 }

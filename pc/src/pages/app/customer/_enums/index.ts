@@ -11,6 +11,8 @@ export enum SidebarTypeEnum {
     MANUAL_ADD_WECHAT = 5,
     // 抖音获客
     DOUYIN_GET_CUSTOMER = 6,
+    // 抖音评论区获客
+    DY_COMMENT_LEADS = 7,
 }
 
 export enum CreateTypeEnum {

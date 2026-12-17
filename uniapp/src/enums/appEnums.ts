@@ -125,6 +125,7 @@ export enum TokensSceneEnum {
     SPH_LOCAL_OCR = "sph_local_ocr",
     MATRIX_COPYWRITER = "matrix_copywriting",
     SPH_AI_CLUE = "sph_search_terms",
+    DY_COMMENT_LEADS_AI_CLUE = "dy_comment_leads_search_terms",
     NEWS_MIX_CUT_TITLE = "news_mixcut_title",
     PUZZLE_AI_COPYWRITER = "combined_picture_title",
     PUZZLE_CREATE = "combined_picture",
@@ -304,6 +305,7 @@ export enum UploadCategoryEnum {
     Library = "library",
     Group = "group",
     Creation = "creation",
+    Square = "square",
 }
 
 export enum UploadAlbumTypeEnum {

@@ -23,6 +23,7 @@ use app\common\service\aiPersona\AiPersonaTextService;
 use app\common\service\aiPersona\PersonaAgentProvisionService;
 use app\common\service\aiPersona\PersonaRunModeSwitchService;
 use app\common\service\aiPersona\PersonaWorkflowService;
+use app\common\service\CopyGuard;
 use app\common\service\FileService;
 use Exception;
 use GuzzleHttp\Client;
@@ -56,10 +57,10 @@ class AiPersonaLogic extends BaseLogic
             $output = json_decode($result['output'], true);
 
             $personaRule->clue_keywords = $output['target_industry'] ?? [];
-            $personaRule->clue_acquire_keywords   = $output['video_search_keywords'] ?? [];
+            $personaRule->clue_acquire_keywords   = \app\common\service\aiPersona\InterceptKeywordService::normalizeAiGeneratedKeywords($output['video_search_keywords'] ?? []);
             $personaRule->clue_intercept_keywords = $output['comment_clue_keywords'] ?? [];
-            $personaRule->clue_comment_scripts    = $output['comment_drainage_scripts'] ?? [];
-            $personaRule->clue_dm_scripts         = $output['dm_interception_scripts'] ?? [];
+            $personaRule->clue_comment_scripts    = \app\common\service\CopyWelfareGuard::dropCommentScripts($output['comment_drainage_scripts'] ?? []);
+            $personaRule->clue_dm_scripts         = \app\common\service\CopyWelfareGuard::dropGuideScripts($output['dm_interception_scripts'] ?? []);
             $personaRule->update_time             = time();
             $personaRule->is_clue_updated = 1;
             $personaRule->save();
@@ -107,8 +108,9 @@ class AiPersonaLogic extends BaseLogic
             $result = $response['data']['content'];
             $output = json_decode($result['output'], true);
 
-            $personaRule->wechat_add_friend_script = $output['friend_request_scripts'];
-            $personaRule->wechat_comment_speech    = $output['moments_comment_scripts'];
+            $friendScripts = \app\common\service\CopyWelfareGuard::dropGuideScripts($output['friend_request_scripts'] ?? []);
+            $personaRule->wechat_add_friend_script = array_slice($friendScripts, 0, 1);
+            $personaRule->wechat_comment_speech    = \app\common\service\CopyWelfareGuard::dropGuideScripts($output['moments_comment_scripts'] ?? []);
             $personaRule->update_time              = time();
             $personaRule->is_wechat_updated = 1;
             $personaRule->save();
@@ -151,7 +153,7 @@ class AiPersonaLogic extends BaseLogic
             }
 
             $response = \app\common\service\ToolsService::Coze()->getHotWords([
-                'keywords' => $personaRule->clue_content,
+                'keywords' => ApiLogic::buildHotWordsKeywords($persona, $personaRule),
             ]);
             if ((int)($response['code'] ?? 0) !== 10000 || !isset($response['data']['content'])) {
                 throw new Exception($response['msg'] ?? '获取爆款关键词失败');
@@ -947,8 +949,9 @@ class AiPersonaLogic extends BaseLogic
                 throw new \Exception($center['message']);
             }
 
+            $contents = CopyGuard::attachToContents($params['contents'] ?? []);
             $request = [
-                'Content' => json_encode($params['contents'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'Content' => json_encode($contents, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 'Model'   => $model
             ];
             $res     = self::flowRequest($request);
@@ -963,6 +966,7 @@ class AiPersonaLogic extends BaseLogic
             if (empty($resultKey) || empty($res[$resultKey])) {
                 throw new \Exception('报告生成失败');
             }
+            $res[$resultKey] = CopyGuard::sanitizeReportJson((string)$res[$resultKey]);
             $report   = AiPersonaReport::where(['persona_id' => $params['persona_id']])->findOrEmpty();
             $userId   = AiPersona::where('id', $params['persona_id'])->value('user_id');
             $saveData = [

@@ -14,6 +14,7 @@ use app\common\model\aiPersona\AiPersonaCopywritingLibraryPlatformUse;
 use app\common\model\aiPersona\AiPersonaCopywritingLibraryUseLog;
 use app\common\model\shanjian\SystemMusicGroup;
 use app\common\service\aiPersona\IdRoundRobinPicker;
+use app\common\service\copywriting\CopyLibraryDriverGuard;
 use app\common\service\SpreadsheetService;
 use app\common\service\SystemMusicService;
 use think\facade\Db;
@@ -25,6 +26,9 @@ class CopywritingLibraryLogic extends ApiLogic
 
     const REUSE_MODE_ONCE = 1;
     const REUSE_MODE_REPEAT = 2;
+
+    /** 导入的视频驱动子库与人设生成类型不匹配时的确认文案 */
+    const IMPORT_DRIVER_TYPE_MISMATCH_MESSAGE = CopyLibraryDriverGuard::MISMATCH_MESSAGE;
 
     public static function add(array $params): bool
     {
@@ -300,6 +304,15 @@ class CopywritingLibraryLogic extends ApiLogic
         $tempFile = '';
         try {
             self::assertPersona((int)$params['persona_id'], self::$uid);
+            $matched = self::isImportDriverTypeMatched(
+                (int)$params['persona_id'],
+                (int)$params['library_type'],
+                (int)$params['driver_type']
+            );
+            if (!$matched && (int)($params['force'] ?? 0) !== 1) {
+                self::setError(self::IMPORT_DRIVER_TYPE_MISMATCH_MESSAGE);
+                return false;
+            }
             $tempFile = self::downloadImportFile($fileUrl);
             $rows = self::loadImportRows($tempFile);
 
@@ -1634,6 +1647,11 @@ class CopywritingLibraryLogic extends ApiLogic
             return self::parseMaterialGroupIds($params['material_group_ids']);
         }
         return self::parseMaterialGroupIds($params['material_group_ids'] ?? '', (int)($params['material_group_id'] ?? 0));
+    }
+
+    private static function isImportDriverTypeMatched(int $personaId, int $libraryType, int $driverType): bool
+    {
+        return CopyLibraryDriverGuard::isMatched(self::$uid, $personaId, $libraryType, $driverType);
     }
 
     private static function isDuplicate(array $data, int $excludeId = 0): bool

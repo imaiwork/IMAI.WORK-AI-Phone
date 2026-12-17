@@ -18,6 +18,13 @@ class ChatModelsService
     private const AGENT_EXCLUDED_MODEL_ALIASES = [
         'glm-4v-flash',
         'autoglm-phone',
+        'fish-model-get',
+        'fish-voice-clone',
+        's2-pro',
+        's2.1-pro',
+        's2.1-pro-free',
+        'gemini-2.5-pro',
+        'gemma-3-4b-it',
     ];
 
     public static function getAgentExcludedModelAliases(): array
@@ -194,6 +201,129 @@ class ChatModelsService
         }
 
         return ['channel' => $channel];
+    }
+
+    /**
+     * 解析智能体实际可用的对话模型：原模型缺失/软下架/主模型禁用时回落到业务默认模型。
+     *
+     * @return array{model_id: int, model_sub_id: int, alias: string, name: string, fallback: bool}|array{}
+     */
+    public static function resolveUsableChatModel(int $modelId, int $modelSubId): array
+    {
+        $usable = self::findUsableChatModel($modelId, $modelSubId);
+        if ($usable) {
+            $usable['fallback'] = false;
+            return $usable;
+        }
+
+        $default = self::resolveDefaultChatModelPair();
+        if (!$default) {
+            return [];
+        }
+
+        $fallback = self::findUsableChatModel(0, $default['model_sub_id']);
+        if (!$fallback) {
+            return [];
+        }
+
+        $fallback['fallback'] = true;
+        return $fallback;
+    }
+
+    /**
+     * 业务兜底对话模型（ChatEnum::DEFAULT_CHAT_MODEL_ALIAS 对应的启用主/子模型）。
+     *
+     * @return array{model_id: int, model_sub_id: int, alias: string, name: string}|array{}
+     */
+    public static function resolveDefaultChatModelPair(): array
+    {
+        $cost = (new ModelsCost())->where([
+            'type' => ChatEnum::MODEL_TYPE_CHAT,
+            'alias' => ChatEnum::DEFAULT_CHAT_MODEL_ALIAS,
+            'status' => 1,
+        ])->findOrEmpty();
+        if ($cost->isEmpty()) {
+            return [];
+        }
+
+        $main = (new Models())->where([
+            'id' => (int)$cost['model_id'],
+            'type' => ChatEnum::MODEL_TYPE_CHAT,
+            'is_enable' => 1,
+        ])->findOrEmpty();
+        if ($main->isEmpty()) {
+            return [];
+        }
+
+        return [
+            'model_id' => (int)$cost['model_id'],
+            'model_sub_id' => (int)$cost['id'],
+            'alias' => (string)$cost['alias'],
+            'name' => (string)$cost['name'],
+        ];
+    }
+
+    /**
+     * 启用中的对话模型对：model_sub_id => model_id
+     *
+     * @return array<int, int>
+     */
+    public static function enabledChatModelPairMap(): array
+    {
+        $rows = (new Models())
+            ->alias('m')
+            ->join('models_cost c', 'c.model_id = m.id')
+            ->where('m.type', ChatEnum::MODEL_TYPE_CHAT)
+            ->where('m.is_enable', 1)
+            ->whereNull('m.delete_time')
+            ->where('c.type', ChatEnum::MODEL_TYPE_CHAT)
+            ->where('c.status', 1)
+            ->field('c.id, c.model_id')
+            ->select()
+            ->toArray();
+
+        $map = [];
+        foreach ($rows as $row) {
+            $map[(int)$row['id']] = (int)$row['model_id'];
+        }
+
+        return $map;
+    }
+
+    /**
+     * @return array{model_id: int, model_sub_id: int, alias: string, name: string}|array{}
+     */
+    private static function findUsableChatModel(int $modelId, int $modelSubId): array
+    {
+        if ($modelSubId <= 0) {
+            return [];
+        }
+
+        $subModel = (new ModelsCost())
+            ->where(['id' => $modelSubId, 'type' => ChatEnum::MODEL_TYPE_CHAT])
+            ->findOrEmpty();
+        if ($subModel->isEmpty() || !(int)$subModel['status']) {
+            return [];
+        }
+
+        $mainId = (int)$subModel['model_id'];
+        if ($modelId > 0 && $mainId !== $modelId) {
+            return [];
+        }
+
+        $mainModel = (new Models())
+            ->where(['id' => $mainId, 'type' => ChatEnum::MODEL_TYPE_CHAT, 'is_enable' => 1])
+            ->findOrEmpty();
+        if ($mainModel->isEmpty()) {
+            return [];
+        }
+
+        return [
+            'model_id' => $mainId,
+            'model_sub_id' => (int)$subModel['id'],
+            'alias' => (string)$subModel['alias'],
+            'name' => (string)$subModel['name'],
+        ];
     }
 
     /**

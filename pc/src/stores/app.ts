@@ -112,6 +112,7 @@ export const useAppStore = defineStore("appStore", {
                 "sph_private_take",
                 "sph_publish",
                 "dy_search_friend_add",
+                "dy_comment_leads_friend_add",
             ];
             const result: Record<string, boolean> = {};
             keys.forEach((key) => {

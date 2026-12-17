@@ -2,11 +2,20 @@
     <scroll-view scroll-y class="h-full">
         <view class="px-4">
             <view class="bg-white rounded-[24rpx] p-4">
-                <view class="flex items-center gap-2">
-                    <image
-                        src="@/ai_modules/meeting_minutes/static/images/common/loader.png"
-                        class="w-[48rpx] h-[48rpx]"></image>
-                    <view class="text-xl text-black font-medium"> 全文概要 </view>
+                <view class="flex items-center justify-between gap-2">
+                    <view class="flex min-w-0 items-center gap-2">
+                        <image
+                            src="@/ai_modules/meeting_minutes/static/images/common/loader.png"
+                            class="w-[48rpx] h-[48rpx]"></image>
+                        <view class="text-xl text-black font-medium"> 全文概要 </view>
+                    </view>
+                    <view
+                        v-if="copySummaryText"
+                        class="copy-btn"
+                        hover-class="opacity-60"
+                        @click.stop="copy(copySummaryText)"
+                        >复制</view
+                    >
                 </view>
                 <view class="mt-4">
                     <template v-if="getParameters">
@@ -26,11 +35,20 @@
                 </view>
             </view>
             <view class="bg-white rounded-[24rpx] p-4 mt-4">
-                <view class="flex items-center gap-2">
-                    <image
-                        src="@/ai_modules/meeting_minutes/static/images/common/loader.png"
-                        class="w-[48rpx] h-[48rpx]"></image>
-                    <view class="text-xl text-black font-medium"> 章节速览 </view>
+                <view class="flex items-center justify-between gap-2">
+                    <view class="flex min-w-0 items-center gap-2">
+                        <image
+                            src="@/ai_modules/meeting_minutes/static/images/common/loader.png"
+                            class="w-[48rpx] h-[48rpx]"></image>
+                        <view class="text-xl text-black font-medium"> 章节速览 </view>
+                    </view>
+                    <view
+                        v-if="copySectionsText"
+                        class="copy-btn"
+                        hover-class="opacity-60"
+                        @click.stop="copy(copySectionsText)"
+                        >复制</view
+                    >
                 </view>
                 <view class="mt-4">
                     <template v-if="getSections">
@@ -67,11 +85,20 @@
                 </view>
             </view>
             <view class="bg-white rounded-[24rpx] p-4 mt-4">
-                <view class="flex items-center gap-2">
-                    <image
-                        src="@/ai_modules/meeting_minutes/static/images/common/loader.png"
-                        class="w-[48rpx] h-[48rpx]"></image>
-                    <view class="text-xl text-black font-medium"> 问答回顾 </view>
+                <view class="flex items-center justify-between gap-2">
+                    <view class="flex min-w-0 items-center gap-2">
+                        <image
+                            src="@/ai_modules/meeting_minutes/static/images/common/loader.png"
+                            class="w-[48rpx] h-[48rpx]"></image>
+                        <view class="text-xl text-black font-medium"> 问答回顾 </view>
+                    </view>
+                    <view
+                        v-if="copyQaText"
+                        class="copy-btn"
+                        hover-class="opacity-60"
+                        @click.stop="copy(copyQaText)"
+                        >复制</view
+                    >
                 </view>
                 <view class="mt-4">
                     <template v-if="getQa">
@@ -115,11 +142,20 @@
                 </view>
             </view>
             <view class="bg-white rounded-[24rpx] p-4 mt-4">
-                <view class="flex items-center gap-2">
-                    <image
-                        src="@/ai_modules/meeting_minutes/static/images/common/loader.png"
-                        class="w-[48rpx] h-[48rpx]"></image>
-                    <view class="text-xl text-black font-medium"> 发言总结 </view>
+                <view class="flex items-center justify-between gap-2">
+                    <view class="flex min-w-0 items-center gap-2">
+                        <image
+                            src="@/ai_modules/meeting_minutes/static/images/common/loader.png"
+                            class="w-[48rpx] h-[48rpx]"></image>
+                        <view class="text-xl text-black font-medium"> 发言总结 </view>
+                    </view>
+                    <view
+                        v-if="copySpeakerText"
+                        class="copy-btn"
+                        hover-class="opacity-60"
+                        @click.stop="copy(copySpeakerText)"
+                        >复制</view
+                    >
                 </view>
                 <view class="mt-4">
                     <template v-if="getConversational">
@@ -185,6 +221,7 @@
 </template>
 
 <script setup lang="ts">
+import { useCopy } from "@/hooks/useCopy";
 import { useAppStore } from "@/stores/app";
 import { formatAudioTime } from "@/utils/util";
 import useHandleApi from "../../hooks/useHandleApi";
@@ -194,6 +231,7 @@ const props = defineProps<{
 }>();
 
 const appStore = useAppStore();
+const { copy } = useCopy();
 const avatarList = computed(() => {
     return appStore.getMeetingConfig.avatars;
 });
@@ -231,6 +269,61 @@ const getQa = computed(() => {
         return response.Result?.Summarization?.Summarization?.QuestionsAnsweringSummary;
     }
 });
+
+const copySummaryText = computed(() => String(getParameters.value || "").trim());
+
+const copySectionsText = computed(() => {
+    const list = getSections.value;
+    if (!Array.isArray(list) || list.length === 0) {
+        return "";
+    }
+    return list
+        .map((item: any) => {
+            const time = formatAudioTime((Number(item?.Start) || 0) / 1000);
+            const title = String(item?.Headline || "").trim();
+            const summary = String(item?.Summary || "").trim();
+            return [time + (title ? ` ${title}` : ""), summary].filter(Boolean).join("\n");
+        })
+        .filter(Boolean)
+        .join("\n\n");
+});
+
+const copyQaText = computed(() => {
+    const list = getQa.value;
+    if (!Array.isArray(list) || list.length === 0) {
+        return "";
+    }
+    return list
+        .map((item: any) => {
+            const question = String(item?.Question || "").trim();
+            const answer = String(item?.Answer || "").trim();
+            if (!question && !answer) {
+                return "";
+            }
+            return [`Q: ${question}`, `A: ${answer}`].join("\n");
+        })
+        .filter(Boolean)
+        .join("\n\n");
+});
+
+const copySpeakerText = computed(() => {
+    const list = getConversational.value;
+    if (!Array.isArray(list) || list.length === 0) {
+        return "";
+    }
+    return list
+        .map((item: any) => {
+            const name = String(item?.SpeakerName || "").trim() || `发言人${item?.SpeakerId || ""}`;
+            const summary = String(item?.Summary || "").trim();
+            return [name, summary].filter(Boolean).join("\n");
+        })
+        .filter(Boolean)
+        .join("\n\n");
+});
 </script>
 
-<style scoped></style>
+<style scoped>
+.copy-btn {
+    @apply shrink-0 px-2 py-1 text-[26rpx] font-medium text-primary;
+}
+</style>

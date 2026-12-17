@@ -380,6 +380,7 @@ import {
     batchUpdateMaterialToGroup,
 } from "@/api/material";
 import { AppTypeEnum } from "@/enums/appEnums";
+import { montageConfig } from "@/enums/montageEnums";
 import useUpload from "@/hooks/useUpload";
 import { saveImageToPhotosAlbum, saveVideoToPhotosAlbum } from "@/utils/file";
 
@@ -776,7 +777,9 @@ const handlePlay = (item: any) => {
 
 const { uploadAndProcessFiles, showUploadProgress, uploadMaterialList } = useUpload({
     imageAccept: ["jpg", "png", "jpeg", "webp"],
-    videoAccept: ["mp4"],
+    videoAccept: [...montageConfig.videoAccept],
+    videoDuration: montageConfig.videoDuration,
+    videoSize: montageConfig.videoSize,
     fileAccept: ["wav", "m4a", "mp3"],
     isTranscode: true,
     isFetchVideoInfo: true,

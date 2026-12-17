@@ -8,6 +8,7 @@ use app\common\enum\user\AccountLogEnum;
 use app\common\model\chat\ChatLog;
 use app\common\model\sv\SvDevice;
 use app\common\service\chat\ChatBillingService;
+use app\common\service\chat\ChatQuotaFallback;
 use app\common\service\ToolsService;
 use think\facade\Log;
 
@@ -99,12 +100,15 @@ class XhsPrivateMessageAiChatService
         ]);
 
         if ($chatStatus === false) {
+            if (ChatQuotaFallback::isQuotaMessage($response)) {
+                $reply = ChatQuotaFallback::REPLY;
+            }
             self::writeLog($taskId . '队列请求知识库失败:' . (is_string($response) ? $response : json_encode($response, JSON_UNESCAPED_UNICODE)));
         } else {
             $response['msg'] = '知识库消息回复结果';
             self::writeLog($response);
-            if (isset($response['choices'][0]) && !empty($response['choices'][0])) {
-                $reply = $response['choices'][0]['message']['content'];
+            $reply = self::extractReplyText(is_array($response) ? $response : []);
+            if ($reply !== '') {
                 $reply = formatMarkdown($reply);
                 $isAiReply = self::isSuccessfulAiReply($reply);
             }
@@ -125,24 +129,39 @@ class XhsPrivateMessageAiChatService
     ): array {
         $reply = self::DEFAULT_REPLY;
 
-        if ($autoType == 0) {
-            if ($request['model'] == 'deepseek') {
-                $response = ToolsService::Sv()->chat($request);
+        try {
+            if ($autoType == 0) {
+                if ($request['model'] == 'deepseek') {
+                    $response = ToolsService::Sv()->chat($request);
+                } else {
+                    $request['stream'] = false;
+                    $response = self::postChatCompletions($request);
+                }
             } else {
-                $request['stream'] = false;
-                $response = ToolsService::Sv()->openaiChat($request);
+                if ($request['model'] != 'deepseek') {
+                    $request['stream'] = false;
+                    $response = self::postChatCompletions($request);
+                } else {
+                    self::writeLog('socialMediaObtain 回复');
+                    $response = ToolsService::Automation()->socialMediaObtain($request);
+                }
             }
-        } else {
-            if ($request['model'] != 'deepseek') {
-                $request['stream'] = false;
+        } catch (\Throwable $e) {
+            self::writeLog($e);
+            if ((int)$e->getCode() === 4059) {
+                return self::result(false, self::DEFAULT_REPLY, false, 'fail', $e->getMessage(), 4059);
             }
-            self::writeLog('socialMediaObtain 回复');
-            $response = ToolsService::Automation()->socialMediaObtain($request);
+            return self::result(true, self::DEFAULT_REPLY, false, 'chat', $e->getMessage(), 0);
+        }
+
+        if (!is_array($response)) {
+            self::writeLog($taskId . '队列请求失败:响应不是数组');
+            return self::result(true, $reply, false, 'chat');
         }
 
         $response['msg'] = 'chat ai消息回复结果';
         self::writeLog($response);
-        if (isset($response['code']) && $response['code'] == 10000) {
+        if (self::isChatSuccess($response)) {
             try {
                 $reply = self::applyChatCharge($response, $model, $autoType, $userId, $request, $taskId);
                 return self::result(true, $reply, self::isSuccessfulAiReply($reply), 'chat');
@@ -155,6 +174,9 @@ class XhsPrivateMessageAiChatService
             }
         }
 
+        if (ChatQuotaFallback::isQuotaResponse($response)) {
+            $reply = ChatQuotaFallback::REPLY;
+        }
         self::writeLog($taskId . '队列请求失败' . json_encode($response, JSON_UNESCAPED_UNICODE));
         return self::result(true, $reply, false, 'chat');
     }
@@ -173,10 +195,9 @@ class XhsPrivateMessageAiChatService
     ): string {
         ChatBillingService::checkBalance($userId, $model);
 
-        $reply = $response['data']['message'] ?? '';
-        $usage = $response['data']['usage'] ?? [];
+        [$reply, $usage] = self::extractReplyAndUsage($response);
 
-        if (!$reply || empty($usage['total_tokens'])) {
+        if ($reply === '') {
             throw new \Exception('获取内容失败');
         }
 
@@ -202,6 +223,116 @@ class XhsPrivateMessageAiChatService
         );
 
         return $reply;
+    }
+
+    /**
+     * 非 deepseek 走同一聊天接口，但不走 send()：Claude 常返回 OpenAI 正文，没有 code 字段，send() 会直接抛掉。
+     */
+    private static function postChatCompletions(array $request): array
+    {
+        $response = (new ToolsService())
+            ->setApiUrl('/api/chat/completions')
+            ->setRequest($request)
+            ->setMethod('POST')
+            ->sendWithoutThrow()
+            ->response;
+
+        return is_array($response) ? $response : [];
+    }
+
+    /**
+     * deepseek 包装体 code=10000，或 Claude/OpenAI 直接返回 choices，都算成功。
+     */
+    private static function isChatSuccess(array $response): bool
+    {
+        if (isset($response['error'])) {
+            return false;
+        }
+        if (isset($response['code'])) {
+            return (int)$response['code'] === 10000;
+        }
+
+        return isset($response['choices'][0]);
+    }
+
+    /**
+     * @return array{0:string,1:array}
+     */
+    private static function extractReplyAndUsage(array $response): array
+    {
+        $data = is_array($response['data'] ?? null) ? $response['data'] : [];
+        $reply = self::extractReplyText($data);
+        if ($reply === '') {
+            $reply = self::normalizeContent($response['choices'][0]['message']['content'] ?? null);
+        }
+
+        $usageSource = $data['usage'] ?? ($response['usage'] ?? []);
+        $usage = self::normalizeUsage(is_array($usageSource) ? $usageSource : []);
+
+        return [$reply, $usage];
+    }
+
+    private static function extractReplyText(array $payload): string
+    {
+        $fromChoices = self::normalizeContent($payload['choices'][0]['message']['content'] ?? null);
+        if ($fromChoices !== '') {
+            return $fromChoices;
+        }
+
+        foreach ([$payload['message'] ?? null, $payload['content'] ?? null] as $candidate) {
+            $text = self::normalizeContent($candidate);
+            if ($text !== '') {
+                return $text;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * 字符串正文，或 Claude content 数组里的 text 块。思考块不发给客户。
+     */
+    private static function normalizeContent(mixed $content): string
+    {
+        if (is_string($content)) {
+            return trim($content);
+        }
+        if (!is_array($content)) {
+            return '';
+        }
+
+        $parts = [];
+        foreach ($content as $block) {
+            if (is_string($block)) {
+                $parts[] = $block;
+                continue;
+            }
+            if (!is_array($block)) {
+                continue;
+            }
+            $type = (string)($block['type'] ?? 'text');
+            if ($type !== 'text' && $type !== 'output_text') {
+                continue;
+            }
+            $parts[] = (string)($block['text'] ?? '');
+        }
+
+        return trim(implode('', $parts));
+    }
+
+    private static function normalizeUsage(array $usage): array
+    {
+        $prompt = (int)($usage['prompt_tokens'] ?? $usage['input_tokens'] ?? 0);
+        $completion = (int)($usage['completion_tokens'] ?? $usage['output_tokens'] ?? 0);
+        $total = (int)($usage['total_tokens'] ?? 0);
+        if ($total <= 0) {
+            $total = $prompt + $completion;
+        }
+        $usage['prompt_tokens'] = $prompt;
+        $usage['completion_tokens'] = $completion;
+        $usage['total_tokens'] = $total;
+
+        return $usage;
     }
 
     /**

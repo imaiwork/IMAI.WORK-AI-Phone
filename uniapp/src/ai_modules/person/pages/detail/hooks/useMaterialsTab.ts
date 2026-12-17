@@ -722,7 +722,12 @@ export const useMaterialsTab = ({
         (): Array<UploadAlbumTypeEnum | UploadCategoryEnum> =>
             isMusicUploadScene.value
                 ? [UploadAlbumTypeEnum.File, UploadCategoryEnum.Library, UploadCategoryEnum.Group]
-                : [],
+                : [
+                      UploadCategoryEnum.Album,
+                      UploadCategoryEnum.Library,
+                      UploadCategoryEnum.Group,
+                      UploadCategoryEnum.Creation,
+                  ],
     );
     const uploadCategoryTip = computed(() =>
         isMusicUploadScene.value ? MUSIC_UPLOAD_CATEGORY_TIP : DEFAULT_UPLOAD_CATEGORY_TIP,

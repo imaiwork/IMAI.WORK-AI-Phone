@@ -8,6 +8,7 @@ use app\common\model\team\TeamInvite;
 use app\common\model\team\TeamMember;
 use app\common\model\user\User;
 use app\common\service\ConfigService;
+use app\common\service\MnpCodeArchiveService;
 use app\common\model\Config;
 use app\common\logic\AccountLogLogic;
 use app\common\enum\user\AccountLogEnum;
@@ -1824,45 +1825,32 @@ class TeamLogic extends BaseLogic
             return false;
         }
         $tid = (int)$user->team_id;
+        if ($tid <= 0) {
+            self::setError('团队信息无效');
+            return false;
+        }
+        $archivePath = null;
         try {
-            self::ensureMnpTeamWorkspace($tid);
             $workDir = self::mnpTeamWorkDir($tid);
-            $tmpDir = $workDir . '.upload';
-            $result = \app\common\service\UploadService::zipfile(0, 0, \app\common\enum\FileEnum::SOURCE_USER, rtrim($tmpDir, '/'));
+            MnpCodeArchiveService::assertWorkspace(rtrim($workDir, '/'));
+            MnpCodeArchiveService::assertWorkspace($workDir . '.upload');
+            self::ensureMnpTeamWorkspace($tid);
+            $result = \app\common\service\UploadService::zipfile(0, 0, \app\common\enum\FileEnum::SOURCE_USER, $workDir . '.upload');
             if (empty($result['url'])) {
                 throw new \Exception('压缩包上传失败');
             }
-            $zip = new \ZipArchive();
-            if ($zip->open($result['url']) !== true) {
-                throw new \Exception('无法打开ZIP文件');
-            }
-            $teamRoot = self::mnpTeamProjectDir($tid) . '/';
-            // 重新上传时清空旧代码，避免残留文件干扰
-            if (is_dir(rtrim($teamRoot, '/'))) {
-                self::rmDirRecursive(rtrim($teamRoot, '/'));
-            }
-            self::ensureDir(rtrim($teamRoot, '/'), 0775);
-            for ($i = 0; $i < $zip->numFiles; $i++) {
-                $entry = $zip->getNameIndex($i);
-                // 去掉可能的顶层 mp-weixin/ 前缀，统一落到团队 mp-weixin/
-                $rel = preg_replace('#^mp-weixin/#', '', $entry);
-                if ($rel === '' || $rel === false) {
-                    continue;
-                }
-                $dest = $teamRoot . $rel;
-                if (substr($entry, -1) === '/') {
-                    self::ensureDir($dest, 0755);
-                    continue;
-                }
-                self::ensureDir(dirname($dest), 0755);
-                file_put_contents($dest, $zip->getFromIndex($i));
-            }
-            $zip->close();
-            @unlink($result['url']);
+            $archivePath = $result['url'];
+            MnpCodeArchiveService::replace($archivePath, $workDir);
+            \think\facade\Log::info('团队小程序代码包上传成功', ['user_id' => $userId, 'team_id' => $tid, 'ip' => request()->ip()]);
             return ['msg' => '小程序代码已上传'];
         } catch (\Throwable $e) {
+            \think\facade\Log::warning('团队小程序代码包上传失败', ['user_id' => $userId, 'team_id' => $tid, 'ip' => request()->ip(), 'reason' => $e->getMessage()]);
             self::setError($e->getMessage());
             return false;
+        } finally {
+            if ($archivePath !== null && is_file($archivePath)) {
+                @unlink($archivePath);
+            }
         }
     }
 

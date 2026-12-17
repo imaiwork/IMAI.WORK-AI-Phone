@@ -104,6 +104,8 @@ class WorkerEnum
     public const RPA_DY_SEARCH_TASK_RESUME = 1010; #抖音获客任务恢复
     public const RPA_DY_SEARCH_TASK_CANCEL = 1011; #抖音获客任务取消
     public const RPA_DY_SEARCH_TASK_COMPLETED = 1012; #抖音获客任务完成
+    public const RPA_DY_COMMENT_LEADS_SEND = 1013; #抖音评论区获客下发
+    public const RPA_DY_COMMENT_LEADS_RECORD_SAVE = 1014; #抖音评论区获客上报
     public const RPA_PHONE_AGENT_EXEC = 1100; # AutoGLM-Phone执行
     public const RPA_PHONE_AGENT_REPORT = 1101; # AutoGLM-Phone上报
     public const RPA_PHONE_AGENT_CANCEL = 1102; # AutoGLM-Phone取消
@@ -201,6 +203,7 @@ class WorkerEnum
     public const RPA_DEVICE_PRECISE_CLUES_TASK_FAIL = 4064; // 设备精准获客任务失败
     public const RPA_DEVICE_RUNNING_LOG_FAIL = 4065; // 设备运行日志失败
     public const RPA_DEVICE_DY_SEARCH_TASK_FAIL = 4066; // 抖音获客任务异常
+    public const RPA_DY_COMMENT_LEADS_FAIL = 4067; // 抖音评论区获客异常
 
 
 
@@ -338,6 +341,9 @@ class WorkerEnum
         self::RPA_DY_SEARCH_TASK_CANCEL => '抖音获客任务取消',
         self::RPA_DY_SEARCH_TASK_COMPLETED => '抖音获客任务完成',
         self::RPA_DEVICE_DY_SEARCH_TASK_FAIL => '抖音获客任务异常',
+        self::RPA_DY_COMMENT_LEADS_SEND => '抖音评论区获客下发',
+        self::RPA_DY_COMMENT_LEADS_RECORD_SAVE => '抖音评论区获客上报',
+        self::RPA_DY_COMMENT_LEADS_FAIL => '抖音评论区获客异常',
         self::RPA_PHONE_AGENT_EXEC => 'AutoGLM-Phone执行',
         self::RPA_PHONE_AGENT_REPORT => 'AutoGLM-Phone上报',
         self::RPA_PHONE_AGENT_CANCEL => 'AutoGLM-Phone取消',

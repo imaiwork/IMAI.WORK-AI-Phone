@@ -31,7 +31,7 @@ class PublicCopyValidate extends BaseValidate
 
     public function sceneAdd()
     {
-        return $this->only(['persona_id', 'ids']);
+        return $this->only(['persona_id', 'ids', 'force']);
     }
 
     public function sceneRefresh()

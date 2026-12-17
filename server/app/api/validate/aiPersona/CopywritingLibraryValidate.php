@@ -26,6 +26,7 @@ class CopywritingLibraryValidate extends BaseValidate
         'status' => 'in:0,1',
         'items' => 'require|array',
         'file' => 'require|max:2000',
+        'force' => 'in:0,1',
     ];
 
     protected $message = [
@@ -50,6 +51,7 @@ class CopywritingLibraryValidate extends BaseValidate
         'items.array' => '文案列表必须是数组',
         'file.require' => '请提供导入文件链接',
         'file.max' => '导入文件链接不能超过2000个字符',
+        'force.in' => '确认参数值不正确',
     ];
 
     public function sceneAdd()
@@ -81,7 +83,7 @@ class CopywritingLibraryValidate extends BaseValidate
 
     public function sceneImport()
     {
-        return $this->only(['persona_id', 'library_type', 'driver_type', 'file'])
+        return $this->only(['persona_id', 'library_type', 'driver_type', 'file', 'force'])
             ->append('driver_type', 'require');
     }
 

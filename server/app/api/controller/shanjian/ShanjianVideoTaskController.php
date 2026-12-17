@@ -18,7 +18,7 @@ use think\response\Json;
  */
 class ShanjianVideoTaskController extends BaseApiController
 {
-    public array $notNeedLogin = ['notify','composite','covernotify'];
+    public array $notNeedLogin = ['notify','composite','covernotify','asrnotify'];
 
 
     /**
@@ -186,6 +186,51 @@ class ShanjianVideoTaskController extends BaseApiController
                 ShanjianVideoTaskLogic::releaseRedisLock($lockKey);
             }
             Log::channel('shanjiannotice')->write('闪剪封面回调失败'.$e->getMessage());
+            return $this->fail('fail');
+        }
+    }
+
+    /**
+     * 智剪包装 ASR 回调（免登录，令牌鉴权同 notify）。
+     */
+    public function asrnotify(): Json
+    {
+        $lockKey = '';
+        $gotLock = false;
+        try {
+            $data = $this->request->all();
+            Log::channel('shanjiannotice')->write('接收包装ASR参数'.json_encode(CallbackTokenService::maskForLog($data), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+
+            if (!CallbackTokenService::guard('shanjiannotice', '闪剪包装ASR', (string)$this->request->get('token', ''))) {
+                return $this->fail('unauthorized');
+            }
+            unset($data['token']);
+
+            $taskId = trim((string)($this->request->get('task_id', '') ?: ($data['task_id'] ?? '')));
+            if ($taskId === '') {
+                return $this->fail('缺少任务ID');
+            }
+            $data['task_id'] = $taskId;
+
+            $lockKey = 'shanjian_video_task_asr_notify_' . $taskId;
+            $gotLock = ShanjianVideoTaskLogic::acquireRedisLock($lockKey, 180);
+            if (!$gotLock) {
+                return $this->success('ok');
+            }
+
+            $result = ShanjianVideoTaskLogic::handlePackagingAsrNotify($data);
+            if (!$result) {
+                ShanjianVideoTaskLogic::releaseRedisLock($lockKey);
+                return $this->fail(ShanjianVideoTaskLogic::getError());
+            }
+
+            ShanjianVideoTaskLogic::keepRedisLock($lockKey, 20);
+            return $this->success('ok');
+        } catch (\Exception $e) {
+            if ($gotLock && $lockKey !== '') {
+                ShanjianVideoTaskLogic::releaseRedisLock($lockKey);
+            }
+            Log::channel('shanjiannotice')->write('包装ASR回调失败'.$e->getMessage());
             return $this->fail('fail');
         }
     }

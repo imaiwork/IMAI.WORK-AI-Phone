@@ -35,11 +35,12 @@ class AccountTokenlogLists extends BaseAdminDataLists implements ListsSearchInte
             ->limit($this->limitOffset, $this->limitLength)
             ->select()
             ->each(function($item){
-                $item['type_name']      = ModelConfig::where('code', $item['change_type'])->value('name') ?? '充值';
                 $extra = json_decode((string)$item['extra'], true);
                 if (!is_array($extra)) {
                     $extra = [];
                 }
+                $item['type_name']      = (string)($extra['调用类型'] ?? '') ?: (ModelConfig::where('code', $item['change_type'])->value('name') ?? '充值');
+                unset($extra['调用类型']);
 
                 // 仅请求失败回滚（status=2）标记失败恢复，避免充值等正常增加被误标
                 // 注意：模型 ArrayAccess 不能间接改嵌套元素，需整体回写

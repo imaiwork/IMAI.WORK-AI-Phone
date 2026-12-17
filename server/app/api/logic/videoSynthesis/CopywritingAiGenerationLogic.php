@@ -1938,7 +1938,7 @@ class CopywritingAiGenerationLogic extends CopywritingImitationLogic
 
         $copywritingResult = AutoDeviceSettingLogic::copywriting($cozeParams, $userId, 6);
         Log::channel('ipVideoSynthesis')->write('纯AI文案生成正文结果：' . json_encode($copywritingResult, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
-        $taskMsg = $copywritingResult['content'][0] ?? '';
+        $taskMsg = self::firstCopywritingText($copywritingResult);
         if (empty($taskMsg) && $shanjianType != 3) {
             throw new \Exception('AI文案生成失败');
         }
@@ -1956,7 +1956,10 @@ class CopywritingAiGenerationLogic extends CopywritingImitationLogic
                 'hook' => '',
             ], $userId, 6);
             Log::channel('ipVideoSynthesis')->write('纯AI文案生成标题结果：' . json_encode($titleResult, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
-            $taskTitle = $titleResult['content'][0] ?? 'AI自动生成视频';
+            $taskTitle = self::firstCopywritingText($titleResult);
+            if ($taskTitle === '') {
+                $taskTitle = 'AI自动生成视频';
+            }
         }
 
         return [

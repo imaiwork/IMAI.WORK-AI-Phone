@@ -183,7 +183,10 @@
         @agree="agreeVoiceprint"
         @close="showVoiceprintAgreement = false" />
     <recharge-popup ref="rechargePopupRef"></recharge-popup>
-    <choose-model v-model="showChooseModel" @confirm="handleModelSelection" />
+    <choose-model
+        v-model="showChooseModel"
+        :model-version="allowedModelVersions"
+        @confirm="handleModelSelection" />
     <popup-bottom
         v-model="showRecorder"
         title="录制声音"
@@ -316,6 +319,36 @@ const getUploadAudioFormat = () => {
 // 弹窗控制
 const showChooseModel = ref(false);
 const showRecorder = ref(false);
+/** 人设「添加音色 → 去克隆」会带 8,15,10,11，用来藏蝉镜；其它入口不带逗号列表，选择器仍展示全部模型 */
+const allowedModelVersions = ref<number[]>([]);
+
+const parseModelVersionQuery = (raw?: string) => {
+    if (!raw) return;
+    const parts = String(raw)
+        .split(",")
+        .map((v) => parseInt(v.trim(), 10))
+        .filter((v) => Number.isFinite(v) && v > 0);
+    if (parts.length > 1) {
+        allowedModelVersions.value = parts;
+        formData.model_version = parts[0] as DigitalHumanModelVersionEnum;
+        return;
+    }
+    if (parts.length === 1) {
+        formData.model_version = parts[0] as DigitalHumanModelVersionEnum;
+    }
+};
+
+const pickDefaultModel = (channel: any[]) => {
+    if (!channel?.length) return;
+    const allowed = allowedModelVersions.value;
+    const pool = allowed.length
+        ? channel.filter((item: any) => allowed.includes(parseInt(item.model_version, 10)))
+        : channel;
+    const source = pool.length ? pool : channel;
+    formData.model_version =
+        source.find((item: any) => item.model_version == DigitalHumanModelVersionEnum.SHANJIAN)?.model_version ??
+        source[0].model_version;
+};
 
 // 声纹授权协议
 const showVoiceprintAgreement = ref(false);
@@ -373,7 +406,12 @@ const rechargePopupRef = ref();
 
 // 选择模型
 const handleModelSelection = (modelVersion: DigitalHumanModelVersionEnum) => {
-    formData.model_version = modelVersion;
+    const version = Number(modelVersion);
+    if (allowedModelVersions.value.length && !allowedModelVersions.value.includes(version)) {
+        uni.$u.toast("当前入口不支持该模型");
+        return;
+    }
+    formData.model_version = version as DigitalHumanModelVersionEnum;
     // 切换模型时清空已上传的音频，避免 file_id 与模型不匹配
     handleDeleteAudio();
 };
@@ -616,19 +654,14 @@ const navigateToHome = () => {
 watch(
     () => appStore.getDigitalHumanConfig.channel,
     (newVal) => {
-        if (newVal && newVal.length > 0) {
-            formData.model_version =
-                newVal.find((item: any) => item.model_version == DigitalHumanModelVersionEnum.SHANJIAN)
-                    ?.model_version ?? newVal[0].model_version;
-        }
+        pickDefaultModel(newVal);
     },
     { immediate: true },
 );
 
 onLoad((options: any) => {
-    if (options.model_version) {
-        formData.model_version = parseInt(options.model_version) as DigitalHumanModelVersionEnum;
-    }
+    parseModelVersionQuery(options?.model_version);
+    pickDefaultModel(appStore.getDigitalHumanConfig.channel);
 });
 </script>
 

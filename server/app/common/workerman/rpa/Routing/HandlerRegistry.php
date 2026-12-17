@@ -75,6 +75,8 @@ class HandlerRegistry
             WorkerEnum::RPA_DY_SEARCH_TASK_RESUME => \app\common\workerman\rpa\handlers\dysearch\TaskRecoveryHandler::class,
             WorkerEnum::RPA_DY_SEARCH_TASK_CANCEL => \app\common\workerman\rpa\handlers\dysearch\TaskDeleteHandler::class,
             WorkerEnum::RPA_DY_SEARCH_TASK_COMPLETED => \app\common\workerman\rpa\handlers\dysearch\TaskCompletedHandler::class,
+            WorkerEnum::RPA_DY_COMMENT_LEADS_SEND => \app\common\workerman\rpa\handlers\dycomment\TaskSendHandler::class,
+            WorkerEnum::RPA_DY_COMMENT_LEADS_RECORD_SAVE => \app\common\workerman\rpa\handlers\dycomment\TaskRecordSaveHandler::class,
             WorkerEnum::RPA_PHONE_AGENT_REPORT => \app\common\workerman\rpa\handlers\phoneAgent\PhoneAgentReportHandler::class,
             WorkerEnum::RPA_DEVICE_RUNNING_LOG => \app\common\workerman\rpa\handlers\device\RunningLogHandler::class, #设备运行日志
         ];

@@ -536,48 +536,87 @@ class CrawlingTaskLogic extends SvBaseLogic
                 self::setError('设备不存在');
                 return false;
             }
-            if ($find['auto_type'] == 1) {
-                $response = \app\common\service\ToolsService::Automation()->ocrImg($params);
+            // 任务与设备绑定必须在调中台前校验:中台按次计费,校验失败不能产生费用
+            $task = self::resolveCrawlingTask((string)$params['device_code'], $params['task_id']);
+            if ($task === null) {
+                self::setError('爬取任务不存在');
+                return false;
+            }
+            $device_codes = json_decode($task->device_codes, true) ?: [];
+            if (!in_array($params['device_code'], $device_codes)) {
+                self::setError("{$params['device_code']}设备不在该任务{$params['task_id']}中");
+                return false;
+            }
+            // 计费口径跟随爬取任务的 auto_type:设备开关会被其他任务改写,不能作为计费依据
+            if ($task['auto_type'] == 1) {
                 $scene = "automation_ocr_img";
                 $changetype = AccountLogEnum::TOKENS_DEC_AUTOMATION_OCR_IMG;
             } else {
-                $response = \app\common\service\ToolsService::Sv()->ocr($params);
                 $scene = "sph_ocr";
                 $changetype = AccountLogEnum::TOKENS_DEC_SPH_OCR;
             }
-            if (isset($response['code']) && $response['code'] == 10000) {
-                $task = SvCrawlingTask::where('id', $params['task_id'])->findOrEmpty();
-                if ($task->isEmpty()) {
-                    self::setError('爬取任务不存在');
-                    return false;
-                }
-                $device_codes = json_decode($task->device_codes, true);
-                if (!in_array($params['device_code'], $device_codes)) {
-                    self::setError("{$params['device_code']}设备不在该任务{$params['task_id']}中");
-                    return false;
-                }
 
-                //检查扣费
-                $unit = TokenLogService::checkToken($task['user_id'], $scene);
-                //计算消耗tokens
-                $points = $unit;
-                $task_id = generate_unique_task_id();
-                //token扣除
+            // 先扣站端算力再调中台,中台失败或异常原路退回,避免中台已计费而站端漏扣
+            $unit = TokenLogService::checkToken($task['user_id'], $scene);
+            $points = $unit;
+            $task_id = generate_unique_task_id();
+            $extra = ['算力单价' => $unit . '算力/次', '实际消耗算力' => $points, '场景' => 'ocr'];
+            $deducted = false;
+            if ($points > 0) {
                 User::userTokensChange($task['user_id'], $points);
-                $extra = ['算力单价' => $unit . '算力/次', '实际消耗算力' => $points, '场景' => 'ocr'];
-                //扣费记录
-                AccountLogLogic::recordUserTokensLog(true, $task['user_id'], $changetype, $points, $task_id, $extra);
-
-                self::$returnData = $response;
-                return true;
-            } else {
-                self::setError($response['msg'] ?? '请求失败');
-                return false;
+                $deducted = true;
             }
+            try {
+                $response = $task['auto_type'] == 1
+                    ? \app\common\service\ToolsService::Automation()->ocrImg($params)
+                    : \app\common\service\ToolsService::Sv()->ocr($params);
+                if (!isset($response['code']) || $response['code'] != 10000) {
+                    if ($deducted) {
+                        User::userTokensChange($task['user_id'], $points, 'inc');
+                    }
+                    self::setError($response['msg'] ?? '请求失败');
+                    return false;
+                }
+                AccountLogLogic::recordUserTokensLog(true, $task['user_id'], $changetype, $points, $task_id, $extra);
+            } catch (\Throwable $e) {
+                if ($deducted) {
+                    User::userTokensChange($task['user_id'], $points, 'inc');
+                }
+                throw $e;
+            }
+
+            self::$returnData = $response;
+            return true;
         } catch (\Throwable $e) {
             self::setError($e->getMessage());
             return false;
         }
+    }
+
+    /**
+     * 解析本次请求的爬取任务:手机端可能传设备任务 id(sv_device_task.id),
+     * 其 sub_task_id 才是爬取任务 id
+     */
+    private static function resolveCrawlingTask(string $deviceCode, $taskId)
+    {
+        $taskId = (int)$taskId;
+        if ($taskId <= 0) {
+            return null;
+        }
+        // 优先按爬取任务 id 匹配,保持原有行为
+        $task = SvCrawlingTask::where('id', $taskId)->findOrEmpty();
+        if (!$task->isEmpty()) {
+            return $task;
+        }
+
+        $deviceTask = SvDeviceTask::where('id', $taskId)
+            ->where('device_code', $deviceCode)
+            ->findOrEmpty();
+        if ($deviceTask->isEmpty() || (int)$deviceTask['sub_task_id'] <= 0) {
+            return null;
+        }
+        $task = SvCrawlingTask::where('id', (int)$deviceTask['sub_task_id'])->findOrEmpty();
+        return $task->isEmpty() ? null : $task;
     }
 
     public static function localOcr(array $params = [])

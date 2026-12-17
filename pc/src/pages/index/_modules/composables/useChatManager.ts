@@ -47,6 +47,12 @@ export function useChatManager() {
      */
     const streamReader = shallowRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
 
+    /**
+     * @description URL 带入的 task_id 在服务端查不到聊天记录时按新会话处理。
+     * 后端对已有 task_id 默认回查聊天记录，查不到会直接报错，导致该会话一直发不出消息。
+     */
+    const isNewTaskFromRoute = ref(false);
+
     // --- 私有方法 ---
 
     /**
@@ -92,6 +98,8 @@ export function useChatManager() {
                 }
                 chatStore.updateLastMessage(update);
             } else if (object === "finished") {
+                // 正常完成才代表会话已落库；出错时 content 是错误文案，保留新会话标记以便重试
+                if (!content) isNewTaskFromRoute.value = false;
                 if (check_robot_id) {
                     verifyAndBindCheckRobot(check_robot_id);
                 }
@@ -156,6 +164,8 @@ export function useChatManager() {
                 ) ?? [];
 
             chatStore.setMessages(historyMessages);
+            // 服务端没有该 task_id 的记录（记录被删、链接串了等）时按新会话续聊
+            isNewTaskFromRoute.value = historyMessages.length === 0;
             chatScrollToBottom();
         } finally {
             chatStore.isLoading = false;
@@ -219,6 +229,8 @@ export function useChatManager() {
                     is_network_search: isNetwork.value ? 1 : 0,
                     ...chattingParams,
                     ...extraParams.value,
+                    // 新会话显式告知后端，避免用 URL 带入的 task_id 回查不到记录而报错
+                    task_id_is_new: isNewTaskFromRoute.value ? 1 : 0,
                     robot_id: chattingParams.robot_id || agentValue.value?.id,
                     // 必须放在展开之后，防止 getChatConfig / extraParams 冲掉附件
                     file_info: fileInfo,
@@ -259,6 +271,7 @@ export function useChatManager() {
     const startNewChat = () => {
         if (!taskId.value) return feedback.msgWarning("当前已是新会话");
         chatStore.clearChat();
+        isNewTaskFromRoute.value = false;
         resetURLPath();
         chattingRef.value?.cleanInput?.(); // 清理输入框组件的内容
         chattingRef.value?.clearQuote?.(); // 清理引用内容
@@ -327,6 +340,7 @@ export function useChatManager() {
      */
     const initialize = async () => {
         chatStore.clearChat();
+        isNewTaskFromRoute.value = false;
 
         const { content, task_id: routeTaskId } = route.query;
 

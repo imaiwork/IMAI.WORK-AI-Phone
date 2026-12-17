@@ -385,7 +385,7 @@ import EnhanceSheet from "./components/popups/enhance-sheet.vue";
 import SetupChecklist from "./components/setup-checklist.vue";
 import ViralTab from "./components/viral-tab.vue";
 import ManualImportPopup from "./components/popups/manual-import-popup.vue";
-import SquarePickerPopup from "@/ai_modules/person/components/square-picker-popup/square-picker-popup.vue";
+import SquarePickerPopup from "@/components/square-picker-popup/square-picker-popup.vue";
 import PublicCopyPickerPopup from "@/ai_modules/person/components/public-copy-picker-popup/public-copy-picker-popup.vue";
 import CutModePopup from "./components/popups/cut-mode-popup.vue";
 import { copyDriveTypes, copyTabs, useCopyLibrary } from "./hooks/useCopyLibrary";

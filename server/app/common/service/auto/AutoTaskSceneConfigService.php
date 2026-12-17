@@ -39,6 +39,7 @@ class AutoTaskSceneConfigService
             $scenes[] = $scene;
         }
         $scenes[] = DeviceEnum::AUTO_TASK_SCENE_DY_SEARCH; // 18
+        $scenes[] = DeviceEnum::AUTO_TASK_SCENE_DY_COMMENT_LEADS; // 20
         return $scenes;
     }
 
@@ -71,6 +72,7 @@ class AutoTaskSceneConfigService
             14 => '团购截流',
             15 => '评论点赞',
             DeviceEnum::AUTO_TASK_SCENE_DY_SEARCH => '抖音搜寻获客',
+            DeviceEnum::AUTO_TASK_SCENE_DY_COMMENT_LEADS => '抖音评论区获客',
         ];
     }
 
@@ -98,6 +100,7 @@ class AutoTaskSceneConfigService
             14 => [DeviceEnum::ACCOUNT_TYPE_DY],
             15 => [DeviceEnum::ACCOUNT_TYPE_SPH],
             DeviceEnum::AUTO_TASK_SCENE_DY_SEARCH => [DeviceEnum::ACCOUNT_TYPE_DY],
+            DeviceEnum::AUTO_TASK_SCENE_DY_COMMENT_LEADS => [DeviceEnum::ACCOUNT_TYPE_DY],
         ];
     }
 

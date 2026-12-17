@@ -75,7 +75,7 @@
                             <template #reference>
                                 <ElButton link type="primary" class="!font-medium !text-[13px]">+ 补充素材</ElButton>
                             </template>
-                            <material-menu-content @action="handleMaterialAction" />
+                            <material-menu-content show-square @action="handleMaterialAction" />
                         </ElPopover>
                         <material-duration-bar
                             :used="calcTotalDuration()"
@@ -150,7 +150,7 @@
                                         class="absolute -inset-1 border-2 border-[#0065fb]/30 rounded-[24px] animate-ping opacity-20 group-hover:hidden"></div>
                                 </button>
                             </template>
-                            <material-menu-content @action="handleMaterialAction" />
+                            <material-menu-content show-square @action="handleMaterialAction" />
                         </ElPopover>
                     </div>
                 </div>
@@ -450,6 +450,12 @@
         :limit="9"
         @select="handleSelectMaterial"
         @close="showChooseMaterial = false" />
+    <choose-square
+        v-if="showChooseSquare"
+        ref="chooseSquareRef"
+        :limit="9"
+        @select="handleSelectMaterial"
+        @close="showChooseSquare = false" />
 
     <choose-tone
         v-if="showToneDialog"
@@ -506,6 +512,7 @@ import MontageCharacterDesignEditor from "@/pages/app/digital_human/_components/
 import ChooseMusic from "@/pages/app/digital_human/_components/choose-music.vue";
 import ChooseHistory from "@/pages/app/digital_human/_components/choose-history.vue";
 import ChooseMaterial from "@/pages/app/digital_human/_components/choose-material.vue";
+import ChooseSquare from "@/pages/app/digital_human/_components/choose-square.vue";
 import ChooseTone from "@/pages/app/digital_human/_components/choose-tone.vue";
 import MaterialMenuContent from "@/pages/app/digital_human/_components/material-menu-content.vue";
 import MaterialDurationBar from "@/pages/app/digital_human/_components/material-duration-bar.vue";
@@ -640,6 +647,8 @@ const showChooseMaterial = ref(false);
 const chooseMaterialRef = shallowRef<InstanceType<typeof ChooseMaterial>>();
 const chooseMaterialType = ref<"image" | "video">("image");
 const chooseMaterialMode = ref<"material" | "history">("material");
+const showChooseSquare = ref(false);
+const chooseSquareRef = shallowRef<InstanceType<typeof ChooseSquare>>();
 const supplementPopoverRef = ref();
 const addMaterialPopoverRef = ref();
 
@@ -648,7 +657,7 @@ const imagePreviewUrl = ref("");
 
 type MaterialAction =
     | { type: "upload-image" | "upload-video"; event: any }
-    | { type: "library-image" | "library-video" | "history" };
+    | { type: "library-image" | "library-video" | "history" | "square" };
 
 const handleMaterialAction = async (action: MaterialAction) => {
     supplementPopoverRef.value?.hide?.();
@@ -659,6 +668,10 @@ const handleMaterialAction = async (action: MaterialAction) => {
         showChooseMaterial.value = true;
         await nextTick();
         chooseMaterialRef.value?.open();
+    } else if (action.type === "square") {
+        showChooseSquare.value = true;
+        await nextTick();
+        chooseSquareRef.value?.open();
     } else if (action.type === "history") {
         chooseMaterialMode.value = "history";
         showChooseHistory.value = true;

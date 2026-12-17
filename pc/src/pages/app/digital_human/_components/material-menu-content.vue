@@ -110,6 +110,7 @@ const props = withDefaults(
         ffmpeg?: boolean;
         generateThumbnail?: boolean;
         fetchVideoInfo?: boolean;
+        showSquare?: boolean;
     }>(),
     {
         type: "all",
@@ -121,6 +122,7 @@ const props = withDefaults(
         ffmpeg: true,
         generateThumbnail: true,
         fetchVideoInfo: true,
+        showSquare: false,
     },
 );
 
@@ -172,11 +174,21 @@ const LIBRARY_ITEMS: LibraryItem[] = [
         iconBg: "bg-purple-50 text-purple-500",
         belongs: "all",
     },
+    {
+        action: "square",
+        label: "从素材库广场选择",
+        subLabel: "Plaza Library",
+        icon: "el-icon-Star",
+        hoverBg: "hover:bg-teal-50",
+        iconBg: "bg-teal-50 text-teal-600",
+        belongs: "all",
+    },
 ];
 
 const filteredLibraryItems = computed<LibraryItem[]>(() => {
-    if (props.type === "all") return LIBRARY_ITEMS;
-    return LIBRARY_ITEMS.filter((item) => item.belongs === props.type || item.belongs === "all");
+    const items = LIBRARY_ITEMS.filter((item) => item.action !== "square" || props.showSquare);
+    if (props.type === "all") return items;
+    return items.filter((item) => item.belongs === props.type || item.belongs === "all");
 });
 
 // ─── Upload Config ───────────────────────────────────────────────────────────

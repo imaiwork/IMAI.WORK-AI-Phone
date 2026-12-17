@@ -22,6 +22,7 @@ use app\common\model\sv\SvCrawlingTaskDeviceBind;
 use app\common\model\ChatPrompt;
 use app\common\service\sv\ServiceContactFilter;
 use app\common\service\sv\SvSphClueDedupService;
+use app\common\service\sv\WechatContactExtractor;
 
 
 class TaskRecordSaveHandler extends BaseMessageHandler
@@ -416,7 +417,7 @@ class TaskRecordSaveHandler extends BaseMessageHandler
 
     private function extractContactContents(string $crawlContent): array
     {
-        $content = str_replace(array_values($this->provinces), '', $crawlContent);
+        $content = str_replace(array_values($this->provinces), '', WechatContactExtractor::normalizeText($crawlContent));
         $phones = $this->extractPhoneNumbers($content);
 
         $contacts = array_merge(
@@ -478,10 +479,8 @@ class TaskRecordSaveHandler extends BaseMessageHandler
 
     private function extractWechatNumbers(string $text): array
     {
-        preg_match_all($this->wechatPattern, $text, $matches);
-
         $wechatNos = [];
-        foreach ($matches[0] as $match) {
+        foreach (WechatContactExtractor::wechats($text) as $match) {
             if ($this->containsPhoneNumber($match)) {
                 continue;
             }

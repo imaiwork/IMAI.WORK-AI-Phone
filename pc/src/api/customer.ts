@@ -107,3 +107,27 @@ export const getDouyinTaskClue = (params: any) => {
 export const getDouyinTaskHistory = () => {
     return $request.get({ url: "/device.dySearchTask/history" });
 };
+
+export const getDyCommentLeadsTaskList = (params: any) => {
+    return $request.get({ url: "/device.dyCommentLeads/lists", params });
+};
+
+export const deleteDyCommentLeadsTask = (params: any) => {
+    return $request.post({ url: "/device.dyCommentLeads/delete", params });
+};
+
+export const getDyCommentLeadsTaskDetail = (params: any) => {
+    return $request.get({ url: "/device.dyCommentLeads/detail", params });
+};
+
+export const getDyCommentLeadsTaskClue = (params: any) => {
+    return $request.get({ url: "/device.dyCommentLeads/records", params });
+};
+
+export const createDyCommentLeadsTask = (params: any) => {
+    return $request.post({ url: "/device.dyCommentLeads/add", params });
+};
+
+export const getDyCommentLeadsHistory = () => {
+    return $request.get({ url: "/device.dyCommentLeads/history" });
+};

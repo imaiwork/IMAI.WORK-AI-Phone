@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\common\service\sv;
 
 use app\common\model\sv\SvAddWechatRecord;
+use app\common\model\sv\SvDyCommentLeadsRecord;
 use app\common\model\sv\SvDySearchRecord;
 use think\facade\Cache;
 use think\facade\Log;
@@ -82,7 +83,17 @@ class SvDySearchDedupService
             return false;
         }
 
-        return !SvDySearchRecord::where('user_id', $userId)
+        $inSearch = !SvDySearchRecord::where('user_id', $userId)
+            ->where('hash', $hash)
+            ->where('result', 1)
+            ->limit(1)
+            ->findOrEmpty()
+            ->isEmpty();
+        if ($inSearch) {
+            return true;
+        }
+
+        return !SvDyCommentLeadsRecord::where('user_id', $userId)
             ->where('hash', $hash)
             ->where('result', 1)
             ->limit(1)

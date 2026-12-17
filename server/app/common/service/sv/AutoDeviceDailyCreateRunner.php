@@ -348,6 +348,7 @@ class AutoDeviceDailyCreateRunner
             ->field('d.*, p.is_configured, p.status, p.persona_type, p.publish_mode, p.wechat_publish_mode, p.workflow_template_id, p.run_mode')
             ->join('ai_persona p', 'd.persona_id = p.id')
             ->where('d.auto_type', 1)
+            ->whereRaw(SvDevice::autoCreateTodaySql('d'))
             ->where('d.is_first', 0)
             ->where('d.persona_id', '>', 0)
             ->where('d.id', '>', $cursorId);
@@ -367,6 +368,10 @@ class AutoDeviceDailyCreateRunner
     {
         $startLabel = $scene === self::SCENE_PUBLISH ? '每日素材发布任务开始' : '每日自动化任务开始';
         $doneLabel = $scene === self::SCENE_PUBLISH ? '每日素材发布任务完成' : '每日自动化任务完成';
+        if (!SvDevice::allowsAutoCreateToday($device)) {
+            Log::channel('auto')->write($device->device_code . '自定义日期未包含今天，跳过新建', 'create');
+            return;
+        }
         Log::channel('auto')->write($device->device_code . $startLabel, 'create');
 
         $runMode = (int)($device->run_mode ?? AiPersona::RUN_MODE_PHONE);

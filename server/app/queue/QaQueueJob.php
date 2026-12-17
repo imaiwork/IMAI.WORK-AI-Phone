@@ -16,6 +16,7 @@ use app\common\pgsql\KbEmbedding;
 use app\common\service\ai\chat\DoubaoService;
 use app\common\service\ai\chat\OpenaiService;
 use app\common\service\ai\chat\QwenService;
+use app\common\service\chat\ChatModelsService;
 use Exception;
 use Ramsey\Uuid\Uuid;
 use think\queue\Job;
@@ -85,6 +86,27 @@ class QaQueueJob
         if ($knowQa->status == 1) { return $this->inputError("任务在进行了", $qaId, $job, false); }
         if ($knowQa->status == 2) { return $this->inputError("任务已成功了", $qaId, $job, false); }
         if ($knowQa->status == 3) { return $this->inputError("任务已失败了", $qaId, $job, false); }
+
+        // 拆分模型已下架时回落到默认模型，避免排队任务因历史引用失败
+        $resolved = ChatModelsService::resolveUsableChatModel(
+            (int)$kbKnow['documents_model_id'],
+            (int)$kbKnow['documents_model_sub_id']
+        );
+        if (empty($resolved)) {
+            return $this->inputError('拆分模型已被下架了!', $qaId, $job, true);
+        }
+        if (!empty($resolved['fallback'])) {
+            \think\facade\Log::warning('知识库QA拆分模型不可用，已回落默认模型(队列)', [
+                'know_id' => (int)$kbKnow['id'],
+                'qa_id' => $qaId,
+                'old_model_id' => (int)$kbKnow['documents_model_id'],
+                'old_model_sub_id' => (int)$kbKnow['documents_model_sub_id'],
+                'new_model_id' => $resolved['model_id'],
+                'new_model_sub_id' => $resolved['model_sub_id'],
+            ]);
+        }
+        $kbKnow['documents_model_id']     = $resolved['model_id'];
+        $kbKnow['documents_model_sub_id'] = $resolved['model_sub_id'];
 
         // 主模型读取
         $mainModel = (new Models())

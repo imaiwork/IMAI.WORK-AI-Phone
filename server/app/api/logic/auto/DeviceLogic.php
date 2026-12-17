@@ -14,6 +14,9 @@ use app\common\model\sv\SvAccount;
 use app\common\model\sv\SvDeviceTask;
 use app\common\model\sv\SvDySearchTask;
 use app\common\model\sv\SvDySearchTaskDevice;
+use app\common\model\sv\SvLeadScrapingSetting;
+use app\common\model\sv\SvLeadScrapingSettingAccount;
+use app\common\service\aiPersona\InterceptKeywordService;
 use app\common\service\auto\AutoTaskSceneConfigService;
 use app\common\service\FileService;
 use app\common\service\ManualTaskSwitchService;
@@ -713,7 +716,11 @@ class DeviceLogic extends ApiLogic
                         'filteredKeywords' => $find['filter'],
                         'commentCount' => $find['send_num'],
                         'dmCount' => $find['send_num'],
-                        'noteViewCount' => $find['industry_num'],
+                        'noteViewCount' => \app\api\logic\device\DyCommentLeadsLogic::resolveAutoNoteViewCount(
+                            (int)($find['industry_num'] ?? 0),
+                            (int)($find['send_num'] ?? 0),
+                            1
+                        ),
                         'industry_type' => $find['industry_type'],
                         'city' => $find['city'],
                         'is_content_author' => $find['is_content_author'],
@@ -757,7 +764,11 @@ class DeviceLogic extends ApiLogic
                         'filteredKeywords' => $find['filter'],
                         'commentCount' => $find['send_num'],
                         'dmCount' => $find['send_num'],
-                        'noteViewCount' => $find['industry_num'],
+                        'noteViewCount' => \app\api\logic\device\DyCommentLeadsLogic::resolveAutoNoteViewCount(
+                            (int)($find['industry_num'] ?? 0),
+                            (int)($find['send_num'] ?? 0),
+                            1
+                        ),
                         'industry_type' => $find['industry_type'],
                         'city' => $find['city'],
                         'is_content_author' => $find['is_content_author'],
@@ -801,7 +812,11 @@ class DeviceLogic extends ApiLogic
                         'filteredKeywords' => $find['filter'],
                         'commentCount' => $find['send_num'],
                         'dmCount' => $find['send_num'],
-                        'noteViewCount' => $find['industry_num'],
+                        'noteViewCount' => \app\api\logic\device\DyCommentLeadsLogic::resolveAutoNoteViewCount(
+                            (int)($find['industry_num'] ?? 0),
+                            (int)($find['send_num'] ?? 0),
+                            1
+                        ),
                         'industry_type' => $find['industry_type'],
                         'city' => $find['city'],
                         'is_content_author' => $find['is_content_author'],
@@ -1174,6 +1189,50 @@ class DeviceLogic extends ApiLogic
                     'messageId' => 0,
                 ];
                 break;
+            case DeviceEnum::AUTO_TASK_SCENE_DY_COMMENT_LEADS:
+                $find = self::getDyCommentLeadsTask($params, $account, $task);
+                $startTime = time();
+                $endTime = $startTime + 60 * 30;
+                $payload = [
+                    'type' => DeviceEnum::TASK_DY_COMMENT_LEADS,
+                    'appType' => DeviceEnum::ACCOUNT_TYPE_DY,
+                    'content' => json_encode([
+                        'task_id' => (int)($find['task_id'] ?? 0),
+                        'device_task_id' => (int)($find['device_task_id'] ?? 0),
+                        'auto_type' => 1,
+                        'deviceId' => $params['device_code'],
+                        'account' => (string)($find['account'] ?? $account->account ?? ''),
+                        'account_type' => DeviceEnum::ACCOUNT_TYPE_DY,
+                        'startTime' => $startTime,
+                        'endTime' => $endTime,
+                        'timeInterval' => 30,
+                        'keyword' => $find['keyword'] ?? [],
+                        'filteredKeywords' => $find['filteredKeywords'] ?? [],
+                        'commentContents' => [],
+                        'hasLiked' => 0,
+                        'hasFollowed' => 0,
+                        'is_touch_like' => 0,
+                        'is_touch_follow' => 0,
+                        'is_note_like' => 0,
+                        'is_note_comment' => 0,
+                        'is_note_collect' => 0,
+                        'commentCount' => (int)($find['commentCount'] ?? 30),
+                        'noteViewCount' => (int)($find['noteViewCount'] ?? 1),
+                        'miss_action' => 'skip',
+                        'contact_phone' => (int)($find['contact_phone'] ?? 1),
+                        'contact_wechat' => (int)($find['contact_wechat'] ?? 1),
+                        'scan_bio' => 1,
+                        'scan_cover' => 1,
+                        'scan_dyid' => 0,
+                        'msg' => '抖音评论区获客任务运行',
+                        'isSend' => 0,
+                        'isDemoData' => (int)($find['is_demo_data'] ?? 1),
+                    ], JSON_UNESCAPED_UNICODE),
+                    'deviceId' => $params['device_code'],
+                    'appVersion' => DeviceEnum::APP_VERSION,
+                    'messageId' => 0,
+                ];
+                break;
             default:
                 throw new \Exception('任务类型不存在');
         }
@@ -1343,6 +1402,103 @@ class DeviceLogic extends ApiLogic
             'add_rule' => 'all',
             'ocr_type' => 1,
             'day_cap' => 50,
+            'is_demo_data' => 1,
+        ];
+    }
+
+    /**
+     * 立即演示：当天已有日历任务用真实截流词，否则用人设截流配置组演示包（不走用一删一）。
+     *
+     * @return array<string, mixed>
+     */
+    private static function getDyCommentLeadsTask(array $params, SvAccount $account, SvDeviceTask $task): array
+    {
+        $demo = self::buildDyCommentLeadsDemoTask($params, $account);
+
+        if ($task->isEmpty() || (int)($task->sub_task_id ?? 0) < 1) {
+            return $demo;
+        }
+
+        $scrapingAccount = SvLeadScrapingSettingAccount::where('id', (int)$task->sub_task_id)
+            ->where('task_type', DeviceEnum::AUTO_TASK_SCENE_DY_COMMENT_LEADS)
+            ->findOrEmpty();
+        if ($scrapingAccount->isEmpty()) {
+            return $demo;
+        }
+
+        $setting = SvLeadScrapingSetting::where('id', $scrapingAccount->scraping_id)
+            ->where('task_type', DeviceEnum::AUTO_TASK_SCENE_DY_COMMENT_LEADS)
+            ->findOrEmpty();
+        if ($setting->isEmpty()) {
+            return $demo;
+        }
+
+        $keywords = InterceptKeywordService::normalizeKeywords($setting->industry ?? []);
+        $filters = InterceptKeywordService::normalizeKeywords($setting->filter ?? []);
+        if ($keywords === [] || $filters === []) {
+            return $demo;
+        }
+
+        $scan = is_array($setting->ip_address) ? $setting->ip_address : [];
+        $commentCount = (int)($setting->send_num ?? 0);
+
+        return [
+            'task_id' => (int)$scrapingAccount->id,
+            'device_task_id' => (int)$task->id,
+            'account' => (string)($task->account ?? $account->account ?? ''),
+            'keyword' => $keywords,
+            'filteredKeywords' => $filters,
+            'commentCount' => $commentCount <= 0 ? 30 : $commentCount,
+            'noteViewCount' => \app\api\logic\device\DyCommentLeadsLogic::resolveNoteViewCount(
+                (int)($setting->industry_num ?? 0),
+                $commentCount
+            ),
+            'contact_phone' => (int)($scan['contact_phone'] ?? 1),
+            'contact_wechat' => (int)($scan['contact_wechat'] ?? 1),
+            'is_demo_data' => 0,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function buildDyCommentLeadsDemoTask(array $params, SvAccount $account): array
+    {
+        $keywords = ['获客'];
+        $filters = ['微信', '电话', '多少钱'];
+        $commentCount = 30;
+
+        $personaId = (int)\app\common\model\sv\SvDevice::where('device_code', $params['device_code'])
+            ->where('user_id', self::$uid)
+            ->value('persona_id');
+        if ($personaId > 0) {
+            $config = AiPersonaTrafficConfig::where('user_id', self::$uid)
+                ->where('persona_id', $personaId)
+                ->findOrEmpty();
+            if (!$config->isEmpty()) {
+                $fromAcquire = InterceptKeywordService::normalizeKeywords($config->acquire_keywords ?? []);
+                if ($fromAcquire !== []) {
+                    $keywords = array_slice($fromAcquire, 0, 5);
+                }
+                $fromMatch = InterceptKeywordService::normalizeKeywords($config->intercept_keywords ?? []);
+                if ($fromMatch !== []) {
+                    $filters = $fromMatch;
+                }
+                $cap = (int)($config->intercept_max_number ?? 10);
+                $commentCount = $cap === 0 ? 1000 : $cap;
+            }
+        }
+
+        return [
+            'task_id' => 0,
+            'device_task_id' => 0,
+            'account' => (string)($account->account ?? ''),
+            'keyword' => $keywords,
+            'filteredKeywords' => $filters,
+            'commentCount' => $commentCount,
+            'noteViewCount' => \app\api\logic\device\DyCommentLeadsLogic::resolveNoteViewCount(0, $commentCount),
+            'contact_phone' => 1,
+            'contact_wechat' => 1,
             'is_demo_data' => 1,
         ];
     }

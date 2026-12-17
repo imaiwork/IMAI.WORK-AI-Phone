@@ -7,12 +7,14 @@ use app\api\lists\BaseApiDataLists;
 use app\common\lists\ListsSearchInterface;
 
 use app\common\enum\DeviceEnum;
+use app\common\service\display\DyCommentLeadsIntentionMapper;
 use app\common\service\display\DySearchIntentionMapper;
 use app\common\model\sv\SvCrawlingManualTaskRecord;
 use app\common\model\sv\SvCrawlingWechatTask;
 use app\common\model\sv\SvCrawlingTask;
 use app\common\model\sv\SvCrawlingRecord;
 use app\common\model\sv\SvAddWechatRecord;
+use app\common\model\sv\SvDyCommentLeadsRecord;
 use app\common\model\sv\SvDySearchRecord;
 use app\common\model\sv\SvDySearchTask;
 use app\common\model\sv\SvDySearchTaskDevice;
@@ -167,11 +169,26 @@ class DisplayLists extends BaseApiDataLists implements ListsSearchInterface
                                 ->count(),
                         ];
                         break;
+                    case DeviceEnum::TASK_SOURCE_DY_COMMENT_LEADS: //20
+                        $item->data_info = [
+                            'clues_number' => SvDyCommentLeadsRecord::where('task_id', $item->id)
+                                ->where('result', 1)
+                                ->count(),
+                        ];
+                        break;
                     case DeviceEnum::TASK_SOURCE_DY_SEARCH_WECHAT: //19
                         $item->data_info = [
                             'add_wechat_number' => SvAddWechatRecord::where('device_code', $item->device_code)
                                 ->where('dy_search_task_id', $item->sub_task_id)
                                 ->where('channel', DySearchIntentionMapper::ADD_CHANNEL)
+                                ->count(),
+                        ];
+                        break;
+                    case DeviceEnum::TASK_SOURCE_DY_COMMENT_LEADS_WECHAT: //29
+                        $item->data_info = [
+                            'add_wechat_number' => SvAddWechatRecord::where('device_code', $item->device_code)
+                                ->where('dy_comment_leads_task_id', $item->sub_task_id)
+                                ->where('channel', DyCommentLeadsIntentionMapper::ADD_CHANNEL)
                                 ->count(),
                         ];
                         break;

@@ -833,6 +833,14 @@ class PublishContentLogic extends SvBaseLogic
         $oldTaskId = (string)$task->task_id;
         $oldVideoUrl = (string)$task->getData('video_result_url');
         $newTaskId = generate_unique_task_id();
+        // 重新生成复用老行，create_time 不变；写 dispatch_at 作为超时收口的新年龄基准，
+        // 否则老创建设置刚重试就会被孤儿收口当成 24h 僵尸误杀。
+        $extra = $task->extra;
+        if (is_string($extra)) {
+            $extra = json_decode($extra, true) ?: [];
+        }
+        $extra = is_array($extra) ? $extra : [];
+        $extra['dispatch_at'] = $now;
         $task->save([
             'task_id' => $newTaskId,
             'status' => ShanjianVideoTask::STATUS_PENDING,
@@ -843,6 +851,7 @@ class PublishContentLogic extends SvBaseLogic
             'tries' => 0,
             'remark' => '',
             'is_publish' => $keepPublishReserved ? 1 : 0,
+            'extra' => $extra,
             'update_time' => $now,
         ]);
 

@@ -12,6 +12,7 @@ use app\common\model\copywriting\PublicCopywriting;
 use app\common\service\chat\ChatBillingService;
 use app\common\service\TeamBillingService;
 use app\common\service\TeamMemberService;
+use app\common\service\CopyGuard;
 use app\common\service\TextQualityValidator;
 use app\common\service\ToolsService;
 use think\facade\Log;
@@ -273,7 +274,8 @@ class PublicCopywritingRewriteService
 <内容>
 【话题】
 <内容>
-PROMPT;
+PROMPT
+            . "\n\n" . CopyGuard::promptBlock();
     }
 
     /**
@@ -353,9 +355,9 @@ PROMPT;
             'content' => $content,
             'topic' => $topic,
         ]);
-        $title = trim((string)($clean['content']['title'] ?? ''));
-        $content = trim((string)($clean['content']['content'] ?? ''));
-        $topic = trim((string)($clean['content']['topic'] ?? ''));
+        $title = CopyGuard::sanitizeText(trim((string)($clean['content']['title'] ?? '')));
+        $content = CopyGuard::sanitizeText(trim((string)($clean['content']['content'] ?? '')));
+        $topic = CopyGuard::sanitizeText(trim((string)($clean['content']['topic'] ?? '')));
 
         $title = self::stripSuffix(self::stripMarkdown($title));
         $content = self::stripMarkdown($content);

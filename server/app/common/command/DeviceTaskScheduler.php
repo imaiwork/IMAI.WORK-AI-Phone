@@ -15,6 +15,7 @@ use app\common\model\sv\SvDeviceTask;
 use app\common\model\sv\SvCrawlingManualTaskRecord;
 use app\common\enum\DeviceEnum;
 use app\common\model\sv\SvPublishSettingDetail;
+use app\common\service\device\TaskAckStore;
 use app\common\service\sv\PublishRemarkGuard;
 use app\common\service\sv\PublishTaskCloseService;
 use app\common\service\sv\PublishTaskReconcile;
@@ -34,6 +35,10 @@ class DeviceTaskScheduler extends Command
     private const MAX_RUN_SECONDS = 50;
     private const RUNNING_LOCK_KEY = 'task_scheduler:running';
     private const RUNNING_LOCK_TTL = 120;
+    /** 下发后等待设备 ACK 的秒数（约一个调度周期） */
+    private const TASK_ACK_WAIT_SECONDS = 60;
+    /** 单个任务最大下发次数（含首次） */
+    private const TASK_ACK_MAX_ATTEMPTS = 3;
     /**
      * 配置指令
      */
@@ -379,6 +384,12 @@ class DeviceTaskScheduler extends Command
                 case DeviceEnum::TASK_TYPE_DY_SEARCH_WECHAT: // 19
                     $this->executeDySearchWechatTask($task, $output);
                     break;
+                case DeviceEnum::TASK_TYPE_DY_COMMENT_LEADS:
+                    $this->executeDyCommentLeadsTask($task, $output);
+                    break;
+                case DeviceEnum::TASK_TYPE_DY_COMMENT_LEADS_WECHAT:
+                    $this->executeDyCommentLeadsWechatTask($task, $output);
+                    break;
                 default:
                     throw new \Exception("未知的任务类型: {$task->task_type}");
             }
@@ -476,6 +487,12 @@ class DeviceTaskScheduler extends Command
                     break;
                 case DeviceEnum::TASK_TYPE_DY_SEARCH_WECHAT: // 19
                     $this->executeDySearchWechatCompletedTask($task, $output);
+                    break;
+                case DeviceEnum::TASK_TYPE_DY_COMMENT_LEADS:
+                    $this->executeDyCommentLeadsCompletedTask($task, $output);
+                    break;
+                case DeviceEnum::TASK_TYPE_DY_COMMENT_LEADS_WECHAT:
+                    $this->executeDyCommentLeadsWechatCompletedTask($task, $output);
                     break;
                 default:
                     throw new \Exception("未知的任务类型: {$task->task_type}");
@@ -1225,6 +1242,57 @@ class DeviceTaskScheduler extends Command
         $this->setTaskLog("抖音获客任务执行中: ID={$task->id}, 设备={$task->device_code}");
     }
 
+    protected function executeDyCommentLeadsTask(SvDeviceTask $task, Output $output)
+    {
+        if ($this->isDev) {
+            $output->writeln("执行抖音评论区获客任务 - 设备: {$task->device_code}");
+        }
+        self::dyCommentLeadsTask($task, $output, function ($result) use ($task) {
+            $task->status = $result['status'];
+            $task->remark = $result['remark'];
+            $task->update_time = time();
+            $task->save();
+            $this->updateDeviceStatus($task->device_code, DeviceEnum::DEVICE_STATUS_WORKING);
+            ApiLogic::sendNotice([
+                'userId' => $task->user_id,
+                'startTime' => $task->start_time_str,
+                'endTime' => $task->end_time_str,
+                'content' => $task->task_name,
+                'status' => $task->status,
+                'autoType' => $task->auto_type,
+            ]);
+        });
+        $this->setTaskLog("抖音评论区获客任务执行中: ID={$task->id}, 设备={$task->device_code}");
+    }
+
+    protected function executeDyCommentLeadsCompletedTask(SvDeviceTask $task, Output $output)
+    {
+        if ($task->end_time < time()) {
+            $task->status = DeviceEnum::TASK_STATUS_FINISHED;
+            $task->remark = '任务完成';
+            $task->update_time = time();
+            $task->save();
+            \app\common\model\sv\SvLeadScrapingSettingAccount::where('id', (int)$task->sub_task_id)
+                ->where('task_type', DeviceEnum::AUTO_TASK_SCENE_DY_COMMENT_LEADS)
+                ->update([
+                    'status' => DeviceEnum::TASK_STATUS_FINISHED,
+                    'update_time' => time(),
+                ]);
+            $this->updateDeviceStatus($task->device_code, DeviceEnum::DEVICE_STATUS_ONLINE);
+            ApiLogic::sendNotice([
+                'userId' => $task->user_id,
+                'startTime' => $task->start_time_str,
+                'endTime' => $task->end_time_str,
+                'content' => $task->task_name,
+                'status' => $task->status,
+                'autoType' => $task->auto_type,
+            ]);
+            $this->setTaskLog("抖音评论区获客任务完成: ID={$task->id}, 设备={$task->device_code}");
+        } else {
+            $this->updateDeviceStatus($task->device_code, DeviceEnum::DEVICE_STATUS_WORKING);
+        }
+    }
+
     protected function executeDySearchCompletedTask(SvDeviceTask $task, Output $output)
     {
         if ($task->end_time < time()) {
@@ -1273,6 +1341,52 @@ class DeviceTaskScheduler extends Command
             ]);
         });
         $this->setTaskLog("抖音获客加微任务执行中: ID={$task->id}, 设备={$task->device_code}");
+    }
+
+    protected function executeDyCommentLeadsWechatTask(SvDeviceTask $task, Output $output)
+    {
+        if ($this->isDev) {
+            $output->writeln("执行抖音评论区获客加微任务 - 设备: {$task->device_code}");
+        }
+        self::dyCommentLeadsWechatTask($task, $output, function ($result) use ($task) {
+            $task->status = $result['status'];
+            $task->remark = $result['remark'];
+            $task->update_time = time();
+            $task->save();
+            $this->updateDeviceStatus($task->device_code, DeviceEnum::DEVICE_STATUS_WORKING);
+            ApiLogic::sendNotice([
+                'userId' => $task->user_id,
+                'startTime' => $task->start_time_str,
+                'endTime' => $task->end_time_str,
+                'content' => $task->task_name,
+                'status' => $task->status,
+                'autoType' => $task->auto_type,
+            ]);
+        });
+        $this->setTaskLog("抖音评论区获客加微任务执行中: ID={$task->id}, 设备={$task->device_code}");
+    }
+
+    protected function executeDyCommentLeadsWechatCompletedTask(SvDeviceTask $task, Output $output)
+    {
+        if ($task->end_time < time()) {
+            if ($this->isDev) {
+                $output->writeln("执行抖音评论区获客加微任务完成 - 设备: {$task->device_code}");
+            }
+            $task->status = DeviceEnum::TASK_STATUS_FINISHED;
+            $task->remark = '加微任务完成';
+            $task->update_time = time();
+            $task->save();
+            $this->updateDeviceStatus($task->device_code, DeviceEnum::DEVICE_STATUS_ONLINE);
+            $this->setTaskLog("抖音评论区获客加微任务完成: ID={$task->id}, 设备={$task->device_code}");
+            ApiLogic::sendNotice([
+                'userId' => $task->user_id,
+                'startTime' => $task->start_time_str,
+                'endTime' => $task->end_time_str,
+                'content' => $task->task_name,
+                'status' => $task->status,
+                'autoType' => $task->auto_type,
+            ]);
+        }
     }
 
     protected function executeDySearchWechatCompletedTask(SvDeviceTask $task, Output $output)
@@ -1621,6 +1735,10 @@ class DeviceTaskScheduler extends Command
         }
 
         try {
+            if ($this->guardCommentClueDelivery($task, $output)) {
+                return;
+            }
+
             switch ((int)$task->task_scene) {
                 case DeviceEnum::AUTO_TASK_SCENE_COMMENT_COMMENT: // 评论区评论
                     $this->executeCommentToCommentCompletedTask($task, $output);
@@ -1649,6 +1767,105 @@ class DeviceTaskScheduler extends Command
         }
 
         $this->setTaskLog("评论区评论任务执行完成: ID={$task->id}, 设备={$task->device_code}");
+    }
+
+    /**
+     * 下发确认：设备没有 ACK 时重发；重试耗尽或任务窗口结束仍未确认则判失败。
+     * 返回 true 表示本轮由确认逻辑处理，调用方不再走完成逻辑。
+     */
+    protected function guardCommentClueDelivery(SvDeviceTask $task, Output $output): bool
+    {
+        $taskType = match ((int)$task->task_scene) {
+            DeviceEnum::AUTO_TASK_SCENE_COMMENT_COMMENT => DeviceEnum::TASK_COMMENT_TO_COMMENT,
+            DeviceEnum::AUTO_TASK_SCENE_COMMENT_MSG => DeviceEnum::TASK_COMMENT_TO_MSG,
+            DeviceEnum::AUTO_TASK_SCENE_MARK_CLUE => DeviceEnum::TASK_COMMENT_TO_MARK_CLUE,
+            default => 0,
+        };
+        if ($taskType === 0) {
+            return false;
+        }
+
+        $deviceCode = (string)$task->device_code;
+        $subTaskId = (int)$task->sub_task_id;
+
+        if (TaskAckStore::isAcked($deviceCode, $taskType, $subTaskId)) {
+            return false;
+        }
+
+        $attempts = TaskAckStore::getAttempts($deviceCode, $taskType, $subTaskId);
+        if ($attempts <= 0) {
+            // 没有下发记录（历史任务或 Redis 异常）时不做重试判断
+            return false;
+        }
+
+        if ((int)$task->end_time < time()) {
+            $this->failUndeliveredTask($task, $attempts, $output);
+            return true;
+        }
+
+        if (time() - (int)$task->update_time < self::TASK_ACK_WAIT_SECONDS) {
+            return true;
+        }
+
+        if ($attempts >= self::TASK_ACK_MAX_ATTEMPTS) {
+            $this->failUndeliveredTask($task, $attempts, $output);
+            return true;
+        }
+
+        if (!TaskAckStore::isDeviceOnline($deviceCode)) {
+            $this->setTaskLog("任务下发未确认，设备离线暂不重发 ID={$task->id}, 设备={$deviceCode}, 已下发{$attempts}次", 'warning');
+            return true;
+        }
+
+        $this->redispatchCommentClueTask($task, $output, $attempts + 1);
+        return true;
+    }
+
+    private function failUndeliveredTask(SvDeviceTask $task, int $attempts, Output $output): void
+    {
+        $task->status = DeviceEnum::TASK_STATUS_FAILED;
+        $task->remark = '任务下发失败：设备未确认收到任务';
+        $task->update_time = time();
+        $task->save();
+
+        $this->updateDeviceStatus($task->device_code, DeviceEnum::DEVICE_STATUS_ONLINE);
+        $this->setTaskLog("任务下发失败：设备未确认收到 ID={$task->id}, 设备={$task->device_code}, 已下发{$attempts}次", 'error');
+        if ($this->isDev) {
+            $output->writeln("<error>任务下发失败：设备未确认收到 ID={$task->id}</error>");
+        }
+    }
+
+    private function redispatchCommentClueTask(SvDeviceTask $task, Output $output, int $attempt): void
+    {
+        $this->setTaskLog("任务下发未确认，重新下发 ID={$task->id}, 设备={$task->device_code}, 第{$attempt}次", 'warning');
+        if ($this->isDev) {
+            $output->writeln("任务下发未确认，重新下发 ID={$task->id}, 第{$attempt}次");
+        }
+
+        $callback = function (array $result) use ($task, $attempt): void {
+            $task->status = (int)$result['status'];
+            $task->remark = (int)$result['status'] === DeviceEnum::TASK_STATUS_RUNNING
+                ? "任务已重新下发（第{$attempt}次），等待设备确认"
+                : (string)$result['remark'];
+            $task->update_time = time();
+            $task->save();
+
+            if ((int)$result['status'] === DeviceEnum::TASK_STATUS_RUNNING) {
+                $this->updateDeviceStatus($task->device_code, DeviceEnum::DEVICE_STATUS_WORKING);
+            }
+        };
+
+        switch ((int)$task->task_scene) {
+            case DeviceEnum::AUTO_TASK_SCENE_COMMENT_COMMENT:
+                self::touchCommentToCommentTask($task, $output, $callback);
+                break;
+            case DeviceEnum::AUTO_TASK_SCENE_COMMENT_MSG:
+                self::touchCommentToMsgTask($task, $output, $callback);
+                break;
+            case DeviceEnum::AUTO_TASK_SCENE_MARK_CLUE:
+                self::touchCommentToMarkClueTask($task, $output, $callback);
+                break;
+        }
     }
 
     protected function executeCommentToCommentCompletedTask(SvDeviceTask $task, Output $output)

@@ -81,7 +81,6 @@ class DyContactExtractService
         "❤",
     ];
 
-    private string $wechatPattern = '/[a-zA-Z][a-zA-Z0-9_-]{5,19}/';
     private string $phonePattern = '/1[3-9]\d{9}/';
 
     /**
@@ -95,7 +94,7 @@ class DyContactExtractService
         $wantWechat = (bool)($opts['contact_wechat'] ?? true);
         $wantQq = (bool)($opts['contact_qq'] ?? false);
 
-        $content = str_replace(array_values($self->provinces), '', $text);
+        $content = str_replace(array_values($self->provinces), '', WechatContactExtractor::normalizeText($text));
 
         $phones = $wantPhone ? $self->extractPhoneNumbers($content) : [];
         $wechats = $wantWechat ? $self->extractWechatNumbers($content) : [];
@@ -144,10 +143,8 @@ class DyContactExtractService
      */
     private function extractWechatNumbers(string $text): array
     {
-        preg_match_all($this->wechatPattern, $text, $matches);
-
         $wechatNos = [];
-        foreach ($matches[0] as $match) {
+        foreach (WechatContactExtractor::wechats($text) as $match) {
             $match = (string)$match;
             if (
                 $this->containsPhoneNumber($match)

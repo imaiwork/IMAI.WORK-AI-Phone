@@ -13,6 +13,7 @@ use app\common\model\sv\SvCrawlingTask;
 use app\common\model\sv\SvDeviceCircleLikeReplyRecord;
 use app\common\model\sv\SvDeviceTakeOverRecord;
 use app\common\model\sv\SvAddWechatRecord;
+use app\common\model\sv\SvDyCommentLeadsRecord;
 use app\common\model\sv\SvDySearchRecord;
 use app\common\model\sv\SvGroupBuyRecord;
 use app\common\model\sv\SvLeadScrapingRecord;
@@ -28,9 +29,22 @@ class IntentionCustomerService
         'group_buy' => '团购',
         'crawling' => '视频号获客',
         'dy_search' => DySearchIntentionMapper::SOURCE_NAME,
+        'dy_comment_leads' => DyCommentLeadsIntentionMapper::SOURCE_NAME,
         'sph_like' => '视频号点赞',
         'private_message' => '私信/评论',
     ];
+
+    public static function sourceTextWithKeyword(string $sourceName, string $keyword = '', string $label = '线索词'): string
+    {
+        $sourceName = trim($sourceName);
+        $base = $sourceName === '' ? '' : '通过【' . $sourceName . '】流入';
+        $keyword = trim($keyword);
+        if ($base === '') {
+            return $keyword === '' ? '' : $label . '「' . $keyword . '」';
+        }
+
+        return $keyword === '' ? $base : $base . '，' . $label . '「' . $keyword . '」';
+    }
 
     private static array $circleInteractionStatsCache = [];
 
@@ -123,6 +137,7 @@ class IntentionCustomerService
             self::groupBuyItems($userId, $platform),
             self::crawlingItems($userId, $platform),
             self::dySearchItems($userId, $platform),
+            self::dyCommentLeadsItems($userId, $platform),
             self::sphLikeItems($userId, $platform),
             self::privateMessageItems($userId, $platform)
         );
@@ -251,6 +266,7 @@ class IntentionCustomerService
         $groupBuyItems = self::groupBuyItems($userId, $platform);
         $crawlingItems = self::crawlingItems($userId, $platform);
         $dySearchItems = self::dySearchItems($userId, $platform);
+        $dyCommentLeadsItems = self::dyCommentLeadsItems($userId, $platform);
 
         return [
             [
@@ -278,6 +294,7 @@ class IntentionCustomerService
                 'unit' => '人',
             ],
             DySearchIntentionMapper::summarize($dySearchItems),
+            DyCommentLeadsIntentionMapper::summarize($dyCommentLeadsItems),
         ];
     }
 
@@ -293,6 +310,28 @@ class IntentionCustomerService
         try {
             $rows = SvDySearchRecord::where('user_id', $userId)
                 ->where('result', 'in', DySearchIntentionMapper::LIST_RESULTS)
+                ->field('id,dy_uid')
+                ->select()
+                ->toArray();
+        } catch (\Throwable $e) {
+            return 0;
+        }
+
+        return count(DySearchIntentionMapper::dedupeByDyUid($rows));
+    }
+
+    /**
+     * 抖音评论区获客计入客资数：仅已入库，按 dy_uid 去重。
+     */
+    public static function dyCommentLeadsClueCount(int $userId, ?int $platform): int
+    {
+        if ($userId <= 0 || ($platform !== null && $platform !== DeviceEnum::ACCOUNT_TYPE_DY)) {
+            return 0;
+        }
+
+        try {
+            $rows = SvDyCommentLeadsRecord::where('user_id', $userId)
+                ->where('result', 'in', DyCommentLeadsIntentionMapper::LIST_RESULTS)
                 ->field('id,dy_uid')
                 ->select()
                 ->toArray();
@@ -480,6 +519,7 @@ class IntentionCustomerService
         try {
             $prefix = config('database.connections.mysql.prefix', 'iw_');
             $sql = "SELECT r.id, r.user_id, r.device_code, r.reg_content, r.clue_type, r.create_time, t.name AS task_name, r.image"
+                . ", MAX(NULLIF(TRIM(r.exec_keyword), '')) AS exec_keyword"
                 . " FROM {$prefix}sv_crawling_record r"
                 . " LEFT JOIN {$prefix}sv_crawling_task t ON t.id = r.task_id AND t.user_id = r.user_id"
                 . " WHERE r.user_id = :uid AND r.reg_content != '' AND r.hash != ''"
@@ -515,6 +555,7 @@ class IntentionCustomerService
             $regContent = trim((string)($item['reg_content'] ?? ''));
             $taskName = trim((string)($item['task_name'] ?? ''));
             $deviceCode = trim((string)($item['device_code'] ?? ''));
+            $keyword = trim((string)($item['exec_keyword'] ?? ''));
 
             // 从 reg_content 提取联系方式
             $contact = self::extractContactToken([$regContent]);
@@ -528,7 +569,8 @@ class IntentionCustomerService
                 '_user_id' => $userId,
                 'source_key' => 'crawling',
                 'source_name' => self::SOURCE_NAMES['crawling'],
-                'source_text' => '通过【' . self::SOURCE_NAMES['crawling'] . '】流入',
+                'source_text' => self::sourceTextWithKeyword(self::SOURCE_NAMES['crawling'], $keyword),
+                'exec_keyword' => $keyword,
                 'account_name' => $accountName,
                 'customer_name' => $regContent !== '' ? $regContent : ($accountName !== '' ? $accountName : '未知客户'),
                 'avatar' => '',
@@ -621,6 +663,89 @@ class IntentionCustomerService
                 'result' => (int)($item['result'] ?? 0),
                 'dy_uid' => $dyUid,
                 'scan_source' => $scanSource,
+                '_timestamp' => $timestamp,
+                '_contact_token' => '',
+                '_is_private' => $isPrivate,
+                '_source_interaction_count' => 0,
+                '_source_like_count' => 0,
+                '_source_comment_count' => 0,
+            ]);
+            $formatted['_dedupe_keys'] = array_values(array_unique(array_filter([
+                $dyUid !== '' ? 'dy_uid:' . strtolower($dyUid) : '',
+                $dyId !== '' ? 'platform:' . DeviceEnum::ACCOUNT_TYPE_DY . ':account:' . strtolower($dyId) : '',
+                'source:' . ($formatted['id'] ?? ''),
+            ])));
+
+            return $formatted;
+        }, $rows);
+    }
+
+    /**
+     * 抖音评论区获客：仅已入库，按 dy_uid 去重。默认公域，加微成功才进私域。
+     */
+    private static function dyCommentLeadsItems(int $userId, ?int $platform): array
+    {
+        if ($platform !== null && $platform !== DeviceEnum::ACCOUNT_TYPE_DY) {
+            return [];
+        }
+
+        try {
+            $rows = SvDyCommentLeadsRecord::alias('r')
+                ->join('sv_lead_scraping_setting t', 't.id = r.scraping_id and t.user_id = r.user_id and t.delete_time is null')
+                ->where('r.user_id', $userId)
+                ->where('r.result', 'in', DyCommentLeadsIntentionMapper::LIST_RESULTS)
+                ->field('r.id,r.user_id,r.device_code,r.reg_content,r.clue_type,r.nickname,r.create_time,r.dy_uid,r.dy_id,r.ocr_text,r.search_keyword,r.filter_keyword,r.comment_content,r.result,t.name as task_name')
+                ->order('r.create_time', 'desc')
+                ->order('r.id', 'desc')
+                ->limit(2000)
+                ->select()
+                ->toArray();
+        } catch (\Throwable $e) {
+            $rows = [];
+        }
+
+        $rows = DySearchIntentionMapper::dedupeByDyUid($rows);
+        $successContacts = self::dySearchAddedContacts($userId);
+
+        return array_map(function (array $item) use ($userId, $successContacts) {
+            $timestamp = self::toTimestamp($item['create_time'] ?? 0);
+            $regContent = trim((string)($item['reg_content'] ?? ''));
+            $taskName = trim((string)($item['task_name'] ?? ''));
+            $nickname = trim((string)($item['nickname'] ?? ''));
+            $dyId = trim((string)($item['dy_id'] ?? ''));
+            $dyUid = trim((string)($item['dy_uid'] ?? ''));
+            $ocrText = trim((string)($item['ocr_text'] ?? ''));
+            $keyword = trim((string)($item['search_keyword'] ?? ''));
+            $split = DySearchIntentionMapper::splitRegContent($regContent);
+            $contact = $split['contact'];
+            $hasContact = $contact !== '';
+            $isPrivate = DySearchIntentionMapper::isPrivateByContacts($split, $successContacts);
+            $customerName = $nickname !== '' ? $nickname : ($dyId !== '' ? $dyId : ($contact !== '' ? $contact : '未知客户'));
+            $latestIntention = $hasContact
+                ? ($taskName !== '' ? "在{$taskName}中匹配到【{$contact}】自动录入" : $contact)
+                : ($keyword !== '' ? '已走访，未识别到联系方式，视频搜索词「' . $keyword . '」' : '已走访，未识别到联系方式');
+
+            $formatted = self::formatItem([
+                'id' => DyCommentLeadsIntentionMapper::SOURCE_KEY . ':' . $item['id'],
+                '_user_id' => $userId,
+                'source_key' => DyCommentLeadsIntentionMapper::SOURCE_KEY,
+                'source_name' => DyCommentLeadsIntentionMapper::SOURCE_NAME,
+                'source_text' => DyCommentLeadsIntentionMapper::sourceText($keyword),
+                'account_name' => $customerName,
+                'customer_name' => $customerName,
+                'avatar' => '',
+                'platform' => DeviceEnum::ACCOUNT_TYPE_DY,
+                'account' => $dyId,
+                'wechat_no' => $contact,
+                'wechat_status' => $hasContact ? 'recognized' : 'unrecognized',
+                'latest_intention' => $latestIntention,
+                'create_time' => $timestamp > 0 ? date('Y-m-d H:i:s', $timestamp) : self::formatTime($item['create_time'] ?? ''),
+                'contact_from' => 'bio',
+                'contact_raw' => DySearchIntentionMapper::contactRaw($ocrText, $hasContact),
+                'contact_type' => $split['contact_type'],
+                'exec_keyword' => $keyword,
+                'result' => (int)($item['result'] ?? 0),
+                'dy_uid' => $dyUid,
                 '_timestamp' => $timestamp,
                 '_contact_token' => '',
                 '_is_private' => $isPrivate,
@@ -874,7 +999,11 @@ class IntentionCustomerService
             '_user_id' => (int)($item['user_id'] ?? 0),
             'source_key' => $sourceKey,
             'source_name' => self::SOURCE_NAMES[$sourceKey] ?? '',
-            'source_text' => '通过【' . (self::SOURCE_NAMES[$sourceKey] ?? '') . '】流入',
+            'source_text' => self::sourceTextWithKeyword(
+                self::SOURCE_NAMES[$sourceKey] ?? '',
+                (string)($item['filter_keyword'] ?? '')
+            ),
+            'exec_keyword' => trim((string)($item['filter_keyword'] ?? '')),
             'account_name' => $customerName,
             'customer_name' => $customerName !== '' ? $customerName : ($account !== '' ? $account : '未知客户'),
             'avatar' => self::completeFileUrl((string)($item['avatar'] ?? '')),
@@ -1019,8 +1148,29 @@ class IntentionCustomerService
         $base['_source_like_count'] = (int)($old['_source_like_count'] ?? 0) + (int)($new['_source_like_count'] ?? 0);
         $base['_source_comment_count'] = (int)($old['_source_comment_count'] ?? 0) + (int)($new['_source_comment_count'] ?? 0);
         $base['_user_id'] = (int)($base['_user_id'] ?? ($other['_user_id'] ?? 0));
+        $base['exec_keyword'] = self::firstText([$base['exec_keyword'] ?? '', $other['exec_keyword'] ?? '']);
+        $base['source_text'] = self::preferSourceText(
+            (string)($base['source_text'] ?? ''),
+            (string)($other['source_text'] ?? '')
+        );
 
         return $base;
+    }
+
+    private static function preferSourceText(string $base, string $other): string
+    {
+        $base = trim($base);
+        $other = trim($other);
+        if (self::sourceTextHasKeyword($other) && !self::sourceTextHasKeyword($base)) {
+            return $other;
+        }
+
+        return $base !== '' ? $base : $other;
+    }
+
+    private static function sourceTextHasKeyword(string $text): bool
+    {
+        return $text !== '' && (str_contains($text, '线索词') || str_contains($text, '搜索词'));
     }
 
     private static function selectPrivateChatSource(array $old, array $new, array $base): array

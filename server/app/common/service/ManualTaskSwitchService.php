@@ -19,6 +19,7 @@ class ManualTaskSwitchService
     public const SPH_PUBLISH = 'sph_publish'; // 视频号发布(手动发布任务 + GEO 媒体投稿)
     // 抖音任务
     public const DY_SEARCH_FRIEND_ADD = 'dy_search_friend_add'; // 抖音账号搜寻获客-自动加好友
+    public const DY_COMMENT_LEADS_FRIEND_ADD = 'dy_comment_leads_friend_add'; // 抖音评论区获客-自动加好友
 
     /** 全部开关 key（未配置时默认关闭，需管理员在后台 AI获客-基本配置 手动开启） */
     public const TASK_KEYS = [
@@ -30,6 +31,7 @@ class ManualTaskSwitchService
         self::SPH_PRIVATE_TAKE,
         self::SPH_PUBLISH,
         self::DY_SEARCH_FRIEND_ADD,
+        self::DY_COMMENT_LEADS_FRIEND_ADD,
     ];
 
     /**

@@ -38,6 +38,10 @@
         :limit="replaceMaterialIndex === -1 ? 9 : 1"
         @select="handleSelectHistory" />
     <upload-category-panel v-model="showUploadCategoryPanel" @select="handleSelectCategory" />
+    <square-picker-popup
+        v-model="showSquarePicker"
+        mode="pick"
+        @select="handleSelectSquare" />
     <choose-material
         v-model="showMaterialLibrary"
         :limit="uploadMaterialType === 'image' || replaceMaterialIndex === -1 ? 9 : 1"
@@ -61,6 +65,7 @@ import { useEventBusManager } from "@/hooks/useEventBusManager";
 import UploadRulePop from "@/ai_modules/digital_human_create/components/upload-rule-pop/upload-rule-pop.vue";
 import MaterialDurationBar from "@/ai_modules/digital_human_create/components/material-duration-bar/material-duration-bar.vue";
 import MaterialContainer from "@/ai_modules/digital_human_create/components/material-container/material-container.vue";
+import SquarePickerPopup from "@/components/square-picker-popup/square-picker-popup.vue";
 
 // ─── 复用 useMaterialStep ────────────────────────────────────────
 import { useMaterialStep } from "../../hooks/useMaterialStep";
@@ -78,6 +83,7 @@ const materialListWrapper = reactive({ materialList: [] as any[] });
 const {
     showUploadCategoryPanel,
     showMaterialLibrary,
+    showSquarePicker,
     showChooseHistory,
     showVideoPreview,
     showUploadTip,
@@ -92,6 +98,7 @@ const {
     handleSelectCategory,
     chooseUploadType,
     handleSelectMaterial,
+    handleSelectSquare,
     handleSelectHistory,
     previewMaterial,
     handleReplaceMaterial,

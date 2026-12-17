@@ -10,6 +10,7 @@ use app\common\model\sv\SvAccountLog;
 use app\common\model\sv\SvDevice;
 use app\common\model\sv\SvCrawlingRecord;
 use app\common\model\sv\SvCrawlingTask;
+use app\common\model\sv\SvDyCommentLeadsRecord;
 use app\common\model\sv\SvDySearchRecord;
 use app\common\model\sv\SvCrawlingWechatTask;
 use app\common\model\sv\SvCrawlingManualTaskRecord;
@@ -52,6 +53,12 @@ class DisplayLogic extends ApiLogic
                 ->where('reg_content', 'not in', ['', null])
                 ->group('reg_content')
                 ->count();
+            $dy_comment_leads_clues_count = SvDyCommentLeadsRecord::where('user_id', self::$uid)
+                ->whereTime('create_time', 'between', [$start_time, $end_time])
+                ->where('result', 1)
+                ->where('reg_content', 'not in', ['', null])
+                ->group('reg_content')
+                ->count();
 
             $social_media_reply_count = SvAccountLog::where('user_id', self::$uid)
                 ->whereTime('create_time', 'between', [$start_time, $end_time])
@@ -69,6 +76,7 @@ class DisplayLogic extends ApiLogic
                 'social_media_reply_count' => $social_media_reply_count, //社媒回复
                 'sph_clues_count' => $sph_clues_count, // 获客人数
                 'dy_search_clues_count' => $dy_search_clues_count, // 抖音获客当日客资
+                'dy_comment_leads_clues_count' => $dy_comment_leads_clues_count, // 抖音评论区获客当日客资
                 'wechat_reply_count' => $logCounts[AiWechatLog::TYPE_MESSAGE_REPLY] ?? 0, //私域回复
                 'wechat_add_count' => $logCounts[AiWechatLog::TYPE_ACCEPT_FRIEND] ?? 0, //添加好友
                 'wechat_through_friend_count' => $logCounts[AiWechatLog::TYPE_THROUGH_FRIEND] ?? 0, //通过好友

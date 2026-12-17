@@ -5,8 +5,10 @@ namespace app\api\logic\shanjian;
 use app\api\logic\ApiLogic;
 use app\api\logic\auto\AutoDeviceSettingLogic;
 use app\api\logic\device\TaskLogic;
+use app\api\logic\minimax\VoiceLogic;
 use app\api\logic\service\TokenLogService;
 use app\api\logic\videoSynthesis\CopywritingImitationLogic;
+use app\common\service\ai\OralCopySanitizer;
 use app\common\enum\DeviceEnum;
 use app\common\enum\FileEnum;
 use app\common\enum\user\AccountLogEnum;
@@ -28,6 +30,7 @@ use app\common\model\user\UserTokensLog;
 use app\common\model\wechat\AiWechatCircleTask;
 use app\common\model\wechat\AiWechatCircleTaskConfig;
 use app\common\service\aiPersona\CloudPublishCopyService;
+use app\common\service\CopyGuard;
 use app\common\service\FileService;
 use app\common\service\hotspot\VideoService;
 use app\common\service\MaterialReadinessService;
@@ -62,6 +65,8 @@ class ShanjianVideoTaskLogic extends ApiLogic
     private const AUTO_DOWNLOAD_WITHIN_SECONDS = 86400;
     /** 生成成功但已超过原定发布时间时，发布明细保持失败，需手动重试 */
     private const OVERDUE_PUBLISH_REMARK = '生成成功时已超过原定发布时间，请手动重试发布';
+    /** type5 智剪包装等待 ASR 对齐原文的最长时间，超时则退回闪剪自己识别 */
+    private const PACKAGING_ASR_TIMEOUT = 300;
 
     private static function billingDurationFromTask(ShanjianVideoTask $task): float
     {
@@ -709,6 +714,22 @@ class ShanjianVideoTaskLogic extends ApiLogic
             if ($handleMaterialFailure) {
                 self::handleMaterialUseFailure($task);
             }
+        } else {
+            // 中台按 station_task_id 幂等：失败队列会一直回放旧错误，换新 task_id 才能带修正后的参数重提
+            $oldTaskId = (string)$task->task_id;
+            $task->task_id = generate_unique_task_id();
+            $task->queue_status = '';
+            $task->queue_position = 0;
+            $task->result_id = '';
+            if ($errorMessage !== '') {
+                $task->remark = self::formatCompositeVideoErrorMessage($errorMessage);
+            }
+            Log::channel('shanjiannotice')->write('合成提交失败换新task_id' . json_encode([
+                'id' => (int)$task->id,
+                'old_task_id' => $oldTaskId,
+                'task_id' => (string)$task->task_id,
+                'tries' => (int)$task->tries,
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         }
         $task->save();
     }
@@ -778,6 +799,42 @@ class ShanjianVideoTaskLogic extends ApiLogic
      */
     public static function retryFailedGenerate(int $id, bool $allowAutoTask = false): bool
     {
+        $task = ShanjianVideoTask::where('id', $id)
+            ->where('user_id', self::$uid)
+            ->find();
+        if (!$task) {
+            self::setError('视频任务不存在');
+            return false;
+        }
+        if ((int)$task->status !== ShanjianVideoTask::STATUS_FAILED) {
+            self::setError('仅失败的视频任务可重试');
+            return false;
+        }
+        if (self::isChanjingBridgeTask($task)) {
+            self::setError('该视频由数字人引擎合成，暂不支持重试，请重新发起生成');
+            return false;
+        }
+        // 仅手动任务(auto_type=0)可手动重试，自动任务(auto_type=1)由系统自动处理
+        if (!$allowAutoTask && (int)$task->auto_type !== 0) {
+            self::setError('自动任务不支持手动重试');
+            return false;
+        }
+
+        // 人设内容记录里的失败占位（createFailedSynthesisTask）没有 clip_id/素材，
+        // 补齐后再进事务，避免 HTTP 文案生成拖住行锁。
+        if ($allowAutoTask && self::submitIntegrityIssues($task) !== []) {
+            try {
+                CopywritingImitationLogic::hydrateFailedAutoTask($task);
+            } catch (\Throwable $e) {
+                self::setError($e->getMessage() ?: '重新生成失败');
+                Log::channel('shanjiannotice')->write('retry_hydrate_failed ' . json_encode([
+                    'id' => $id,
+                    'error' => $e->getMessage(),
+                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+                return false;
+            }
+        }
+
         Db::startTrans();
         try {
             $task = ShanjianVideoTask::where('id', $id)
@@ -799,24 +856,26 @@ class ShanjianVideoTaskLogic extends ApiLogic
                 Db::rollback();
                 return false;
             }
-            // 仅手动任务(auto_type=0)可手动重试，自动任务(auto_type=1)由系统自动处理
             if (!$allowAutoTask && (int)$task->auto_type !== 0) {
                 self::setError('自动任务不支持手动重试');
                 Db::rollback();
                 return false;
             }
 
-            // 重试前完整性校验：缺 styleId/virtualmanId/speakerId/素材时重试必然再失败，
-            // 直接拦下让上层回退到「重新发起生成」（重新走素材前处理），避免白扣一次重试。
+            // 重试前完整性校验：缺 styleId/virtualmanId/speakerId/素材时重试必然再失败。
             $integrityIssues = self::submitIntegrityIssues($task);
             if ($integrityIssues !== []) {
                 Db::rollback();
-                self::setError('视频关键参数缺失（' . implode('、', $integrityIssues) . '），请重新发起生成');
+                $remark = trim((string)$task->remark);
+                self::setError($remark !== ''
+                    ? $remark
+                    : ('视频关键参数缺失（' . implode('、', $integrityIssues) . '），请重新发起生成'));
                 Log::channel('shanjiannotice')->write('retry_integrity_check 视频重试完整性校验未通过' . json_encode([
                     'id' => (int)$task->id,
                     'task_id' => (string)$task->task_id,
                     'shanjian_type' => (int)$task->shanjian_type,
                     'issues' => $integrityIssues,
+                    'remark' => $remark,
                 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
                 return false;
             }
@@ -1088,12 +1147,9 @@ class ShanjianVideoTaskLogic extends ApiLogic
                 continue;
             }
 
-            if (array_key_exists('fileUrl', $material)) {
-                $fileUrl = trim((string)($material['fileUrl'] ?? ''));
-                if ($fileUrl !== '' && $fileUrl !== '0') {
-                    return true;
-                }
-                continue;
+            $fileUrl = trim((string)($material['fileUrl'] ?? $material['file_url'] ?? $material['url'] ?? ''));
+            if ($fileUrl !== '' && $fileUrl !== '0') {
+                return true;
             }
 
             if (self::hasValidMaterialFileUrl($material)) {
@@ -1530,6 +1586,13 @@ class ShanjianVideoTaskLogic extends ApiLogic
             $newExtra['volume'] = 0.3;
         }
 
+        $packagingTitle = trim((string)$type5Task->title);
+        $packagingMsg = OralCopySanitizer::flattenForClip((string)$type5Task->msg);
+        if ($packagingMsg !== '') {
+            $newExtra['packaging_asr_status'] = 0;
+            $newExtra['packaging_asr_at'] = time();
+        }
+
         $newTask = new ShanjianVideoTask();
         $newTask->save([
             'shanjian_type' => 2,
@@ -1550,8 +1613,10 @@ class ShanjianVideoTaskLogic extends ApiLogic
             'voice_id' => '',
             'card_name' => (string)$type5Task->card_name,
             'card_introduced' => (string)$type5Task->card_introduced,
-            'title' => '',
-            'msg' => '',
+            // 原文只给包装花字对齐用，下发时不传 content/speakerId，避免闪剪再配音
+            'title' => $packagingTitle,
+            'msg' => $packagingMsg,
+            'audio_url' => (string)$type5Task->audio_url,
             'material' => $material,
             'music_url' => $musicUrl,
             'clip_id' => $clipId,
@@ -1570,7 +1635,251 @@ class ShanjianVideoTaskLogic extends ApiLogic
             'origin_task_id' => (int)$type5Task->id,
             'packaging_task_id' => (int)$newTask->id,
             'video_url' => $fullVideoUrl,
+            'has_oral_msg' => $packagingMsg !== '',
+            'has_title' => $packagingTitle !== '',
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    }
+
+    /**
+     * 智剪包装下发前：用口播原文对齐 ASR 时间轴，避免花字谐音错字。
+     * 返回 true 表示本轮先等 ASR，不提交闪剪；false 表示可以下发（已对齐、已跳过或无需对齐）。
+     * 不传 content / speakerId。
+     */
+    private static function holdPackagingForOralSubtitle(ShanjianVideoTask $task, array &$extra): bool
+    {
+        if ((int)$task->shanjian_type !== 2 || ($extra['create_type'] ?? '') !== 'ai_clip_packaging') {
+            return false;
+        }
+        $oral = OralCopySanitizer::flattenForClip((string)$task->msg);
+        if ($oral === '') {
+            return false;
+        }
+        $asrStatus = (int)($extra['packaging_asr_status'] ?? 0);
+        if ($asrStatus === 1 || $asrStatus === 2) {
+            return false;
+        }
+
+        $startedAt = (int)($extra['packaging_asr_at'] ?? 0);
+        if ($startedAt > 0 && (time() - $startedAt) >= self::PACKAGING_ASR_TIMEOUT) {
+            $extra['packaging_asr_status'] = 2;
+            $extra['packaging_asr_remark'] = 'ASR对齐超时，花字回退闪剪识别';
+            $task->extra = $extra;
+            $task->update_time = time();
+            $task->save();
+            Log::channel('shanjiannotice')->warning('包装ASR对齐超时，回退闪剪识别 task_id=' . $task->task_id);
+            return false;
+        }
+
+        if (empty($extra['packaging_asr_submitted'])) {
+            try {
+                self::submitPackagingOralAsr($task, $extra, $oral);
+            } catch (\Throwable $e) {
+                $extra['packaging_asr_status'] = 2;
+                $extra['packaging_asr_remark'] = $e->getMessage();
+                $task->extra = $extra;
+                $task->update_time = time();
+                $task->save();
+                Log::channel('shanjiannotice')->warning('包装ASR提交失败，回退闪剪识别 task_id=' . $task->task_id . ' err=' . $e->getMessage());
+                return false;
+            }
+        }
+
+        ShanjianVideoTask::where('id', (int)$task->id)->update(['update_time' => time()]);
+        Log::channel('shanjiannotice')->write('包装等待原文ASR对齐 task_id=' . $task->task_id);
+        return true;
+    }
+
+    /**
+     * @param array<string, mixed> $extra
+     */
+    private static function submitPackagingOralAsr(ShanjianVideoTask $task, array &$extra, string $oral): void
+    {
+        $audioUrl = self::resolvePackagingAsrAudioUrl($task);
+        if ($audioUrl === '') {
+            throw new \RuntimeException('包装ASR没有可用音频');
+        }
+        $response = \app\common\service\ToolsService::Shanjian()->packagingAsr([
+            'audioUrl' => $audioUrl,
+            'language' => 'zh-CN',
+            'task_id' => (string)$task->task_id,
+            'user_id' => (int)$task->user_id,
+        ]);
+        if (!isset($response['code']) || (int)$response['code'] !== 10000) {
+            throw new \RuntimeException((string)($response['message'] ?? $response['msg'] ?? '包装ASR提交失败'));
+        }
+        $extra['packaging_asr_submitted'] = 1;
+        $extra['packaging_asr_status'] = 0;
+        $extra['packaging_asr_at'] = time();
+        $extra['packaging_asr_audio'] = $audioUrl;
+        $task->extra = $extra;
+        $task->update_time = time();
+        $task->save();
+        Log::channel('shanjiannotice')->write('包装ASR已提交' . json_encode([
+            'task_id' => (string)$task->task_id,
+            'audioUrl' => $audioUrl,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    }
+
+    private static function resolvePackagingAsrAudioUrl(ShanjianVideoTask $task): string
+    {
+        $candidates = [trim((string)$task->audio_url)];
+        $originId = (int)$task->origin_task_id;
+        if ($originId > 0) {
+            $origin = ShanjianVideoTask::where('id', $originId)->find();
+            if ($origin) {
+                $candidates[] = trim((string)$origin->audio_url);
+            }
+        }
+        foreach ($candidates as $candidate) {
+            if ($candidate !== '' && self::isShanjianAsrAudioUrl($candidate)) {
+                return FileService::getFileUrl($candidate);
+            }
+        }
+        $videoUrl = FileService::getFileUrl(trim((string)$task->anchor_id));
+        if ($videoUrl === '') {
+            return '';
+        }
+        return self::extractAudioUrlForAsr($videoUrl);
+    }
+
+    private static function isShanjianAsrAudioUrl(string $url): bool
+    {
+        $path = strtolower((string)(parse_url($url, PHP_URL_PATH) ?: $url));
+        return (bool)preg_match('/\.(mp3|wav|m4a)(\?|$)/', $path);
+    }
+
+    private static function extractAudioUrlForAsr(string $videoUrl): string
+    {
+        $temporary = false;
+        $sourcePath = self::materialLocalPath($videoUrl, $temporary);
+        $outputPath = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR)
+            . DIRECTORY_SEPARATOR . 'pack_asr_' . md5($videoUrl . microtime(true)) . '.wav';
+        try {
+            $bin = self::ffmpegBinary();
+            $command = sprintf(
+                '%s -hide_banner -loglevel error -y -i %s -vn -ac 1 -ar 16000 -c:a pcm_s16le %s',
+                escapeshellcmd($bin),
+                escapeshellarg($sourcePath),
+                escapeshellarg($outputPath)
+            );
+            exec($command . ' 2>&1', $output, $code);
+            if ($code !== 0 || !is_file($outputPath) || filesize($outputPath) <= 0) {
+                throw new \RuntimeException('包装ASR抽音失败');
+            }
+            return self::storePackagingAsrAudio($outputPath);
+        } finally {
+            if ($temporary && is_file($sourcePath)) {
+                @unlink($sourcePath);
+            }
+            if (is_file($outputPath)) {
+                @unlink($outputPath);
+            }
+        }
+    }
+
+    private static function storePackagingAsrAudio(string $localPath): string
+    {
+        $relativeDir = 'uploads/audio/' . date('Ymd');
+        $storageDefault = \app\common\service\ConfigService::get('storage', 'default', 'local');
+        if ($storageDefault === 'local') {
+            $dir = rtrim(public_path(), '/\\') . DIRECTORY_SEPARATOR
+                . str_replace('/', DIRECTORY_SEPARATOR, $relativeDir);
+            if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
+                throw new \RuntimeException('无法保存包装ASR音频');
+            }
+            $name = 'pack_asr_' . date('His') . bin2hex(random_bytes(4)) . '.wav';
+            $dest = $dir . DIRECTORY_SEPARATOR . $name;
+            if (!copy($localPath, $dest)) {
+                throw new \RuntimeException('无法保存包装ASR音频');
+            }
+            return FileService::getFileUrl($relativeDir . '/' . $name);
+        }
+
+        $driver = new \app\common\service\storage\Driver([
+            'default' => $storageDefault,
+            'engine' => \app\common\service\ConfigService::get('storage') ?? [],
+        ]);
+        $driver->setUploadFileByReal($localPath);
+        if (!$driver->upload($relativeDir)) {
+            throw new \RuntimeException('包装ASR音频上传失败');
+        }
+        $fileName = str_replace('\\', '/', (string)$driver->getFileName());
+        return FileService::getFileUrl($relativeDir . '/' . $fileName);
+    }
+
+    /**
+     * 智剪包装 ASR 回调：用口播原文覆盖谐音字，保留逐字时间戳供花字下发。
+     */
+    public static function handlePackagingAsrNotify(array $data): bool
+    {
+        $taskId = trim((string)($data['task_id'] ?? ''));
+        if ($taskId === '') {
+            self::setError('缺少任务ID');
+            return false;
+        }
+        $task = ShanjianVideoTask::where('task_id', $taskId)
+            ->where('shanjian_type', 2)
+            ->find();
+        if (!$task) {
+            self::setError('包装任务不存在');
+            return false;
+        }
+        $extra = self::normalizeJsonArrayField($task->extra);
+        if (($extra['create_type'] ?? '') !== 'ai_clip_packaging') {
+            self::setError('非智剪包装任务');
+            return false;
+        }
+        if ((int)($extra['packaging_asr_status'] ?? 0) === 1 && !empty($extra['timed_words'])) {
+            return true;
+        }
+
+        $status = strtolower((string)($data['status'] ?? ''));
+        $succeed = in_array($status, ['succeed', 'success', 'succeeded', 'ok'], true)
+            || (isset($data['code']) && in_array($data['code'], [10000, '10000', 'Succeed'], true));
+        $oral = OralCopySanitizer::flattenForClip((string)$task->msg);
+        if ($succeed && $oral !== '') {
+            $asrWords = VoiceLogic::extractAsrWords($data);
+            $aligned = VoiceLogic::alignOriginalTextWithAsrTimestamps($oral, $asrWords);
+            $words = [];
+            $replaceCount = 0;
+            foreach ($aligned as $row) {
+                $text = (string)($row['text'] ?? '');
+                if ($text === '') {
+                    continue;
+                }
+                if (($row['asr_text'] ?? '') !== '' && ($row['asr_text'] ?? '') !== $text) {
+                    $replaceCount++;
+                }
+                $words[] = [
+                    'text' => $text,
+                    'startMs' => (string)(int)($row['startMs'] ?? 0),
+                    'endMs' => (string)(int)($row['endMs'] ?? 0),
+                ];
+            }
+            $extra['timed_words'] = $words;
+            $extra['packaging_asr_status'] = empty($words) ? 2 : 1;
+            $extra['packaging_asr_text'] = (string)($data['result']['text'] ?? '');
+            $extra['packaging_aligned_text'] = implode('', array_column($words, 'text'));
+            Log::channel('shanjiannotice')->write('包装ASR对齐完成' . json_encode([
+                'task_id' => $taskId,
+                'original_text' => $oral,
+                'asr_text' => $extra['packaging_asr_text'],
+                'aligned_text' => $extra['packaging_aligned_text'],
+                'replace_count' => $replaceCount,
+                'word_count' => count($words),
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        } else {
+            $extra['packaging_asr_status'] = 2;
+            $extra['packaging_asr_remark'] = (string)($data['errorMessage'] ?? $data['message'] ?? '包装ASR失败');
+            Log::channel('shanjiannotice')->warning('包装ASR回调失败' . json_encode([
+                'task_id' => $taskId,
+                'remark' => $extra['packaging_asr_remark'],
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        }
+        $task->extra = $extra;
+        $task->update_time = time();
+        $task->save();
+        return true;
     }
 
 
@@ -2187,11 +2496,12 @@ class ShanjianVideoTaskLogic extends ApiLogic
 
     public static function copywriting(array $data)
     {
-        $keywords = $data['keywords'] ?? '';
+        $keywords = (string)($data['keywords'] ?? '');
         $number = $data['number'] ?? '';
         if (empty($keywords) || empty($number)) {
             message('参数错误');
         }
+        $keywords = CopyGuard::appendToKeywords($keywords);
 
         $taskId = generate_unique_task_id();
         $request = [
@@ -2208,10 +2518,12 @@ class ShanjianVideoTaskLogic extends ApiLogic
             // 对字符串会抛 TypeError（\Error），catch(\Exception) 接不住会直接炸流程。
             if (is_array($result['content'])) {
                 $sanitized = \app\common\service\TextQualityValidator::sanitizeArray($result['content']);
-                $result['content'] = $sanitized['content'];
+                $result['content'] = CopyGuard::sanitizeValue($sanitized['content']);
                 if (!empty($sanitized['warnings'])) {
                     $result['warnings'] = $sanitized['warnings'];
                 }
+            } elseif (is_string($result['content'])) {
+                $result['content'] = CopyGuard::sanitizeText($result['content']);
             }
             self::$returnData = $result;
         } else {
@@ -2707,6 +3019,8 @@ class ShanjianVideoTaskLogic extends ApiLogic
         }
 
         $subtitle = [];
+        $prevLatin = false;
+        $prevPunct = false;
         foreach ($words as $word) {
             if (!is_array($word)) {
                 continue;
@@ -2715,15 +3029,101 @@ class ShanjianVideoTaskLogic extends ApiLogic
             if ($text === '') {
                 continue;
             }
-            $subtitle[] = [
-                'text'    => $text,
-                'startMs' => (int)($word['startMs'] ?? $word['start'] ?? 0),
-                'endMs'   => (int)($word['endMs'] ?? $word['end'] ?? 0),
-            ];
+            $startMs = (int)($word['startMs'] ?? $word['start'] ?? 0);
+            $endMs = (int)($word['endMs'] ?? $word['end'] ?? 0);
+            if (preg_match('/^\s+$/u', $text)) {
+                $subtitle[] = [
+                    'text' => ' ',
+                    'startMs' => $startMs,
+                    'endMs' => max($endMs, $startMs),
+                ];
+                $prevLatin = false;
+                $prevPunct = false;
+                continue;
+            }
+            $isPunct = (bool)preg_match('/^[\p{P}\p{S}]/u', $text);
+            $isLatinWord = !$isPunct && (bool)preg_match('/^[A-Za-z0-9]/u', $text);
+            $lastText = $subtitle === [] ? '' : (string)($subtitle[count($subtitle) - 1]['text'] ?? '');
+            if ($isLatinWord && $lastText !== ' ' && ($prevLatin || $prevPunct)) {
+                $subtitle[] = [
+                    'text' => ' ',
+                    'startMs' => $startMs,
+                    'endMs' => $startMs,
+                ];
+            }
+            foreach (self::explodeSubtitleTextToChars($text, $startMs, $endMs) as $piece) {
+                $subtitle[] = $piece;
+            }
+            $prevLatin = $isLatinWord;
+            $prevPunct = $isPunct;
         }
         if (!empty($subtitle)) {
             $requestdata['subtitle'] = $subtitle;
+            $requestdata['language'] = self::subtitleLanguageFromPieces($subtitle);
         }
+    }
+
+    /**
+     * 闪剪 subtitle.text 只接受单字符。英文口播对齐后是整词，下发前按字拆并均分时间轴。
+     * 词间空格保留为单字符 ' '，否则英文会粘成一行小字。
+     *
+     * @return list<array{text:string,startMs:int,endMs:int}>
+     */
+    private static function explodeSubtitleTextToChars(string $text, int $startMs, int $endMs): array
+    {
+        $chars = preg_split('//u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $n = count($chars);
+        if ($n === 0) {
+            return [];
+        }
+        if ($n === 1) {
+            $ch = (string)$chars[0];
+            if (preg_match('/^\s$/u', $ch)) {
+                $ch = ' ';
+            }
+            return [[
+                'text' => $ch,
+                'startMs' => $startMs,
+                'endMs' => $endMs,
+            ]];
+        }
+        $span = max(0, $endMs - $startMs);
+        $pieces = [];
+        foreach ($chars as $i => $ch) {
+            $pieceStart = (int)round($startMs + $span * $i / $n);
+            $pieceEnd = (int)round($startMs + $span * ($i + 1) / $n);
+            if ($pieceEnd < $pieceStart) {
+                $pieceEnd = $pieceStart;
+            }
+            $pieceText = preg_match('/^\s$/u', (string)$ch) ? ' ' : (string)$ch;
+            $pieces[] = [
+                'text' => $pieceText,
+                'startMs' => $pieceStart,
+                'endMs' => $pieceEnd,
+            ];
+        }
+        return $pieces;
+    }
+
+    /**
+     * @param list<array{text?:string}> $subtitle
+     */
+    private static function subtitleLanguageFromPieces(array $subtitle): string
+    {
+        $latin = 0;
+        $han = 0;
+        foreach ($subtitle as $row) {
+            $text = (string)($row['text'] ?? '');
+            if ($text === '' || $text === ' ') {
+                continue;
+            }
+            if (preg_match('/^\p{Han}$/u', $text)) {
+                $han++;
+            } elseif (preg_match('/^[A-Za-z0-9]$/u', $text)) {
+                $latin++;
+            }
+        }
+        return ($latin > $han && $latin >= 8) ? 'en-US' : 'zh-CN';
     }
 
     /**
@@ -3299,7 +3699,7 @@ class ShanjianVideoTaskLogic extends ApiLogic
                                 self::appendMinimaxSubtitle($requestdata, $extra);
                             } else {
                                 $requestdata['speakerId'] =  $task->voice_id;
-                                $requestdata['content'] =  $task->msg;
+                                $requestdata['content'] = OralCopySanitizer::flattenForClip((string)$task->msg);
                                 self::appendSpeakerSpeedRatio($requestdata, $extra);
                             }
                             if ($task->card_name != '') {
@@ -3339,6 +3739,12 @@ class ShanjianVideoTaskLogic extends ApiLogic
                             break;
 
                         case 2:
+                            if (!is_array($extra)) {
+                                $extra = [];
+                            }
+                            if (self::holdPackagingForOralSubtitle($task, $extra)) {
+                                continue 2;
+                            }
                             $duration = self::billingDurationFromTask($task);
                             // 包装派生任务按创建时企业空间预检(用户可能已切个人空间)
                             $unit = self::withTaskBillingTeam($task, static function () use ($task, $duration) {
@@ -3367,6 +3773,11 @@ class ShanjianVideoTaskLogic extends ApiLogic
                             if ($task->card_introduced != '') {
                                 $requestdata['introduceCard']['description'] =  $task->card_introduced;
                             }
+                            if (trim((string)$task->title) !== '') {
+                                $requestdata['title'] = (string)$task->title;
+                            }
+                            // 只带校正后的逐字花字，不传 content / speakerId
+                            self::appendMinimaxSubtitle($requestdata, $extra);
                             if (trim($submitPic) != '' && $task->thumb_status == 2) {
                                 $requestdata['processRules']['firstFrameCover'] = [
                                     'coverSwitch' => true,
@@ -3420,7 +3831,7 @@ class ShanjianVideoTaskLogic extends ApiLogic
                                 self::appendMinimaxSubtitle($requestdata, $extra);
                             } else {
                                 $requestdata['speakerId'] =  $task->voice_id;
-                                $requestdata['content'] =  $task->msg;
+                                $requestdata['content'] = OralCopySanitizer::flattenForClip((string)$task->msg);
                                 self::appendSpeakerSpeedRatio($requestdata, $extra);
                             }
                             if ($task->card_name != '') {
@@ -3580,7 +3991,7 @@ class ShanjianVideoTaskLogic extends ApiLogic
                                 self::appendMinimaxSubtitle($requestdata, $extra);
                             } else {
                                 $requestdata['speakerId'] = $task->voice_id;
-                                $requestdata['text'] = $task->msg;
+                                $requestdata['text'] = OralCopySanitizer::flattenForClip((string)$task->msg);
                                 self::appendSpeakerSpeedRatio($requestdata, $extra);
                             }
                             if ($task->card_name != '') {

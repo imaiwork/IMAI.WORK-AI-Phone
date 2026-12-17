@@ -161,6 +161,7 @@ export enum TaskScene {
     GROUP_PURCHASE_INTERCEPT = 14,
     COMMENT_LIKE = 15,
     DY_SEARCH = 18,
+    DY_COMMENT_LEADS = 20,
 }
 
 export const taskConfig: Record<TaskScene, TaskConfigItem> = {
@@ -270,6 +271,11 @@ export const taskConfig: Record<TaskScene, TaskConfigItem> = {
     [TaskScene.DY_SEARCH]: {
         label: "抖音搜寻获客",
         scene: 18,
+        platforms: [{ type: DOYIN_TYPE, name: "抖音" }],
+    },
+    [TaskScene.DY_COMMENT_LEADS]: {
+        label: "抖音评论区获客",
+        scene: 20,
         platforms: [{ type: DOYIN_TYPE, name: "抖音" }],
     },
 };

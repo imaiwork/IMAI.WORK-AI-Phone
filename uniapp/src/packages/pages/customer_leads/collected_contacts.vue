@@ -269,6 +269,7 @@ function normalizeContact(data: Record<string, any>): CollectedContact {
 function leadSourceName(data: Record<string, any>) {
     if (toTaskId(data.crawling_task_id) > 0) return "视频号获客";
     if (toTaskId(data.dy_search_task_id) > 0) return "抖音搜寻获客";
+    if (toTaskId(data.dy_comment_leads_task_id) > 0) return "抖音评论区获客";
     const channel = CHANNEL_LABEL[Number(data.channel)] || readableChannel(data.channel_name);
     const execType = EXEC_TYPE_LABEL[Number(data.exec_type)] || "";
     if (channel && execType) return `${channel}·${execType}`;

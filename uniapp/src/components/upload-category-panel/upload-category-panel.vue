@@ -19,7 +19,7 @@
             <view
                 class="bg-white w-full rounded-t-[40rpx] pb-[60rpx] pt-[32rpx] px-[32rpx]"
                 :class="{ 'upload-sources--plain': plain }">
-                <view class="flex flex-row justify-between items-start gap-[8rpx]">
+                <view class="flex flex-row flex-wrap justify-between items-start gap-y-[24rpx] gap-[8rpx]">
                     <view
                         v-if="isVisible(UploadCategoryEnum.Album)"
                         class="flex flex-col items-center flex-1 px-[8rpx] relative"
@@ -81,6 +81,20 @@
                             <u-icon name="grid" size="48" :color="plain ? '#0065FB' : '#22c55e'" />
                         </view>
                         <text class="upload-source-label text-[22rpx] font-semibold text-[#374151]">创作库</text>
+                    </view>
+
+                    <view
+                        v-if="isVisible(UploadCategoryEnum.Square)"
+                        class="flex flex-col items-center flex-1 px-[8rpx] relative"
+                        :class="albumLast ? 'order-5' : ''"
+                        hover-class="opacity-70"
+                        @click="handleCategory(UploadCategoryEnum.Square)">
+                        <view
+                            class="upload-source-icon w-[112rpx] h-[112rpx] rounded-[28rpx] flex items-center justify-center mb-[12rpx] shadow-[0_2rpx_10rpx_rgba(13,148,136,0.12)]"
+                            :style="plain ? {} : { background: 'linear-gradient(135deg, #f0fdfa 0%, #ccfbf1 100%)' }">
+                            <u-icon name="star-fill" size="48" :color="plain ? '#0065FB' : '#0d9488'" />
+                        </view>
+                        <text class="upload-source-label text-[22rpx] font-semibold text-[#374151]">广场</text>
                     </view>
                 </view>
 
@@ -263,6 +277,7 @@ const ALL_CATEGORIES = [
     UploadCategoryEnum.Library,
     UploadCategoryEnum.Group,
     UploadCategoryEnum.Creation,
+    UploadCategoryEnum.Square,
 ] as const;
 
 const isAlbumTypeValue = (v: Category): v is UploadAlbumTypeEnum => (ALL_ALBUM_TYPES as readonly unknown[]).includes(v);

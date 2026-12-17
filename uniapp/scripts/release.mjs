@@ -23,8 +23,9 @@ async function disableWeixinUnusedFileFilter(projectDir) {
         json.setting = json.setting || {}
         json.setting.ignoreDevUnusedFiles = false
         json.setting.ignoreUploadUnusedFiles = false
+        json.appid = ''
         await writeJson(file, json, { spaces: 4 })
-        console.log(`已关闭微信无依赖文件过滤：${name}`)
+        console.log(`已关闭微信无依赖文件过滤，并清空 AppID：${name}`)
     }
 }
 

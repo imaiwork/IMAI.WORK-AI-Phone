@@ -22,6 +22,7 @@ use app\common\model\sv\SvGroupBuyRecord;
 use app\common\model\wechat\AiWechatCreateGroupLog;
 use app\common\model\wechat\AiWechatLog;
 use app\common\model\sv\SvDeviceTakeOverRecord;
+use app\common\service\display\DyCommentLeadsIntentionMapper;
 use app\common\service\display\DySearchIntentionMapper;
 use app\common\service\display\IntentionCustomerService;
 use app\common\service\FileService;
@@ -681,6 +682,7 @@ class DisplayLogic extends ApiLogic
                 ->count();
             $sourceStats = self::formatIntentionSourceStats(IntentionCustomerService::summarySourceStats((int)self::$uid, $platform));
             $clueCount += IntentionCustomerService::dySearchClueCount((int)self::$uid, $platform);
+            $clueCount += IntentionCustomerService::dyCommentLeadsClueCount((int)self::$uid, $platform);
 
             self::$returnData = [
                 'summary_text' => '累计触达意向客户',
@@ -692,6 +694,7 @@ class DisplayLogic extends ApiLogic
                 'xhs_peer' => $sourceStats['xhs_peer'],
                 'group_buy' => $sourceStats['group_buy'],
                 'dy_search' => $sourceStats['dy_search'],
+                'dy_comment_leads' => $sourceStats['dy_comment_leads'],
             ];
             return true;
         } catch (\Throwable $th) {
@@ -724,6 +727,13 @@ class DisplayLogic extends ApiLogic
             'dy_search' => [
                 'key' => 'dy_search',
                 'name' => DySearchIntentionMapper::SOURCE_PILL_NAME,
+                'count' => 0,
+                'contact_count' => 0,
+                'unit' => '人',
+            ],
+            'dy_comment_leads' => [
+                'key' => 'dy_comment_leads',
+                'name' => DyCommentLeadsIntentionMapper::SOURCE_PILL_NAME,
                 'count' => 0,
                 'contact_count' => 0,
                 'unit' => '人',
@@ -1565,11 +1575,22 @@ class DisplayLogic extends ApiLogic
             'domain' => ($wechatNo !== '' && !$isDySearch) ? 'private' : 'public',
             'source_key' => $sourceKey,
             'source_name' => $sourceName,
-            'source_text' => $isDySearch
-                ? DySearchIntentionMapper::sourceText((string)($params['exec_keyword'] ?? ''))
-                : ($sourceName !== '' ? '通过【' . $sourceName . '】流入' : ''),
+            'source_text' => self::followSourceText($sourceKey, $params),
             'create_time' => '',
         ];
+    }
+
+    private static function followSourceText(string $sourceKey, array $params): string
+    {
+        $keyword = trim((string)($params['exec_keyword'] ?? $params['filter_keyword'] ?? $params['keyword'] ?? ''));
+        if (DySearchIntentionMapper::isDySearchSource($sourceKey)) {
+            return DySearchIntentionMapper::sourceText($keyword);
+        }
+        if ($sourceKey === DyCommentLeadsIntentionMapper::SOURCE_KEY) {
+            return DyCommentLeadsIntentionMapper::sourceText($keyword);
+        }
+
+        return IntentionCustomerService::sourceTextWithKeyword(self::followSourceName($sourceKey), $keyword);
     }
 
     private static function getFollowPrivateMessageRecords(string $id, array $customer, array $params): array
@@ -1931,6 +1952,7 @@ class DisplayLogic extends ApiLogic
             'group_buy' => '团购',
             'crawling' => '视频号获客',
             'dy_search' => DySearchIntentionMapper::SOURCE_NAME,
+            'dy_comment_leads' => DyCommentLeadsIntentionMapper::SOURCE_NAME,
             'sph_like' => '视频号点赞',
             'private_message' => '私信/评论',
         ];

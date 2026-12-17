@@ -503,12 +503,12 @@ class VideoSynthesis extends BasePersonaLogic
                     switch ($shanjianType) {
                         case 1:
                         case 2:
-                            $copywritingResult2['0']['content'] = $copywritingResult['content']['0'] ?? '';
+                            $copywritingResult2['0']['content'] = CopywritingImitationLogic::firstCopywritingText($copywritingResult);
                             break;
                         case 3:
                             break;
                         case 4:
-                            $copywritingResult4['0']['title'] = $copywritingResult['content']['0'] ?? '';
+                            $copywritingResult4['0']['title'] = CopywritingImitationLogic::firstCopywritingText($copywritingResult);
                             $shanjianVideoSettingData['copywriting'] = json_encode($copywritingResult4, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                             $extradata['videoDuration'] = $newsMixcutDuration;
                             break;
@@ -626,7 +626,7 @@ class VideoSynthesis extends BasePersonaLogic
                                 (int)$shanjianType,
                                 $deviceCode,
                                 $synthesisConfig,
-                                (string)($copywritingResult['content']['0'] ?? '')
+                                CopywritingImitationLogic::firstCopywritingText($copywritingResult)
                             )
                         )
                         : self::selectAndValidateMaterials($typeVideos, $typeImages, $shanjianType, $deviceCode, (int)$persona->id));
@@ -647,13 +647,13 @@ class VideoSynthesis extends BasePersonaLogic
 
 
                 try {
-                    $taskMsg = $copywritingResult['content']['0'] ?? '';
+                    $taskMsg = CopywritingImitationLogic::firstCopywritingText($copywritingResult);
                     $titlecoze['sn'] = 8;
                     $titlecoze['number'] = 1;
                     $titlecoze['length'] = 10;
                     $titlecoze['keywords'] = $taskMsg;
                     $titleResult = AutoDeviceSettingLogic::copywriting($titlecoze, $userId, 6);
-                    $taskTitle = $titleResult['content']['0'] ?? '';
+                    $taskTitle = CopywritingImitationLogic::firstCopywritingText($titleResult);
 
                     $material_use_log = [];
                     foreach ($selectedMaterials as &$item) {
@@ -1082,7 +1082,7 @@ class VideoSynthesis extends BasePersonaLogic
         }
 
         return sprintf(
-            "我的IP名称是%s。\n\nIP介绍如下：\n%s\n\n账号类型是%s。\n\n我的职业/业务是：\n%s\n\n我主要分享的内容是：\n%s\n\n我想给谁看的是：\n%s\n\n这个账号整体想呈现的感觉是：\n%s\n\n我所在的城市/地点是：\n%s\n\n我希望用户看完内容之后的行为是：\n%s\n\n我正在销售的产品/服务是：\n%s\n\n我想卖给的人群是：\n%s\n\n相比同行，我的优势是：\n%s\n\n以下是我的产品内容：\n%s",
+            "我的IP名称是%s。\n\nIP介绍如下：\n%s\n\n账号类型是%s。\n\n我的职业/业务是：\n%s\n\n我主要分享的内容是：\n%s\n\n我想给谁看的是：\n%s\n\n写作语气（只控制说话方式，禁止把这些字写进文案或标题）：\n%s\n\n我所在的城市/地点是：\n%s\n\n我希望用户看完内容之后的行为是：\n%s\n\n我正在销售的产品/服务是：\n%s\n\n我想卖给的人群是：\n%s\n\n相比同行，我的优势是：\n%s\n\n以下是我的产品内容：\n%s",
             self::stringifyCopywritingField($ipName),
             self::stringifyCopywritingField($personaDesc),
             self::stringifyCopywritingField($accountType),
@@ -1091,7 +1091,7 @@ class VideoSynthesis extends BasePersonaLogic
             self::stringifyCopywritingField($targetViewers),
             self::stringifyCopywritingField($tone),
             self::stringifyCopywritingField($locationCity),
-            self::stringifyCopywritingField($desiredAction),
+            \app\common\service\CopyCtaGuard::softenDesiredActionField($desiredAction),
             self::stringifyCopywritingField($whatYouSell),
             self::stringifyCopywritingField($targetBuyers),
             self::stringifyCopywritingField($advantage),

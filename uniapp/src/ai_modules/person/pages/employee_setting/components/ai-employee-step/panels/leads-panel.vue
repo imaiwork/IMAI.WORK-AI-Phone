@@ -1,7 +1,7 @@
 <template>
     <view class="grid grid-cols-1 gap-[16rpx]">
         <view
-            v-for="feature in leadFeatureList"
+            v-for="feature in leadFeatureList.filter((item) => !item.hidden)"
             :key="feature.key"
             class="feat-card"
             :class="{ on: leadFeatureStatus[feature.key] }">
@@ -23,6 +23,7 @@
                     <u-switch v-model="leadFeatureStatus[feature.key]" :size="34" inactive-color="#E5E7EB" />
                 </view>
                 <u-icon
+                    v-if="feature.hasSettings !== false"
                     name="arrow-right"
                     color="#C0C8D8"
                     size="22"
@@ -32,7 +33,7 @@
                     }"></u-icon>
             </view>
 
-            <view v-if="openLeadFeature.includes(feature.key)" class="lfc-inner">
+            <view v-if="feature.hasSettings !== false && openLeadFeature.includes(feature.key)" class="lfc-inner">
                 <!-- wxv 视频号获客 -->
                 <template v-if="feature.key === 'wxv'">
                     <text class="lfc-sec-lbl">线索关键词</text>

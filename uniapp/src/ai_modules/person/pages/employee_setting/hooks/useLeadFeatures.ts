@@ -1,10 +1,11 @@
 import { ref, reactive, type InjectionKey, type Ref } from "vue";
 import MapPinTealIcon from "@/ai_modules/person/static/icons/employee/map-pin-teal.svg";
+import MessageBlueIcon from "@/ai_modules/person/static/icons/employee/message-blue.svg";
 import ScissorsBlueIcon from "@/ai_modules/person/static/icons/employee/scissors-blue.svg";
 import ShoppingBagPinkIcon from "@/ai_modules/person/static/icons/employee/shopping-bag-pink.svg";
 import VideoOrangeIcon from "@/ai_modules/person/static/icons/employee/video-orange.svg";
 
-export type LeadFeatureKey = "wxv" | "jl" | "tg" | "tc";
+export type LeadFeatureKey = "wxv" | "jl" | "dyc" | "tg" | "tc";
 export type Gender = "不限" | "男" | "女";
 export type DualAction = "" | "comment" | "dm";
 export type RiskConfigKey =
@@ -20,6 +21,8 @@ export interface LeadFeature {
     desc: string;
     icon: string;
     iconBg: string;
+    hasSettings?: boolean;
+    hidden?: boolean;
 }
 
 export interface RiskConfig {
@@ -79,6 +82,15 @@ export function useLeadFeatures(deps: UseLeadFeaturesDeps) {
             iconBg: "#EFF6FF",
         },
         {
+            key: "dyc",
+            title: "抖音评论区获客",
+            desc: "匹配评论后进主页抽手机号/微信，不互动",
+            icon: MessageBlueIcon,
+            iconBg: "#E0F2FE",
+            hasSettings: false,
+            hidden: true,
+        },
+        {
             key: "tg",
             title: "团购截流",
             desc: "在同行团购下评论引流",
@@ -124,11 +136,14 @@ export function useLeadFeatures(deps: UseLeadFeaturesDeps) {
     const leadFeatureStatus = reactive<Record<LeadFeatureKey, boolean>>({
         wxv: true,
         jl: true,
+        dyc: true,
         tg: false,
         tc: true,
     });
-    // 多开：默认全部展开，可各自独立收起
-    const openLeadFeature = ref<LeadFeatureKey[]>(leadFeatureList.map((feature) => feature.key));
+    // 多开：默认全部展开，可各自独立收起；无独立设置的项不展开
+    const openLeadFeature = ref<LeadFeatureKey[]>(
+        leadFeatureList.filter((feature) => feature.hasSettings !== false).map((feature) => feature.key),
+    );
     const showLeadRiskPanel = ref(true);
 
     // wxv
@@ -138,7 +153,7 @@ export function useLeadFeatures(deps: UseLeadFeaturesDeps) {
     const wxvLimit = ref(10);
 
     // jl
-    const jlSearchWords = ref(["2024AI使用教程", "AI落地应用场景", "普通人怎么用AI提效"]);
+    const jlSearchWords = ref(["AI使用教程", "AI落地应用场景", "普通人怎么用AI提效"]);
     const jlSearchMoreWords = ref(["AI副业", "AI赚钱", "AI工具推荐", "AI变现"]);
     const jlCommentWords = ref(["怎么落地", "不会用", "求教程"]);
     const jlCommentMoreWords = ref(["怎么学", "在哪学", "想入门", "求链接", "怎么买", "推荐课程"]);
@@ -218,6 +233,8 @@ export function useLeadFeatures(deps: UseLeadFeaturesDeps) {
 
     // ===== 操作 =====
     const toggleLeadFeature = (key: LeadFeatureKey) => {
+        const feature = leadFeatureList.find((item) => item.key === key);
+        if (feature?.hasSettings === false) return;
         const index = openLeadFeature.value.indexOf(key);
         if (index >= 0) openLeadFeature.value.splice(index, 1);
         else openLeadFeature.value.push(key);

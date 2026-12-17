@@ -418,6 +418,10 @@
             @select="handleSelectMaterialHistory" />
 
         <upload-category-panel v-model="showUploadCategoryPanel" @select="handleSelectCategory" />
+        <square-picker-popup
+            v-model="showSquarePicker"
+            mode="pick"
+            @select="handleSelectSquare" />
         <choose-character v-if="showCharacter" v-model="showCharacter" @select="handleSelectCharacter" />
         <choose-material
             v-model="showMaterialLibrary"
@@ -484,6 +488,7 @@ import TokensCost from "@/components/tokens-cost/tokens-cost.vue";
 import CreateSuccessPop from "@/ai_modules/digital_human_create/components/create-success-pop/create-success-pop.vue";
 import VideoCoverUpload from "@/ai_modules/digital_human_create/components/video-cover-upload/video-cover-upload.vue";
 import AdvancedSetting from "@/ai_modules/digital_human_create/components/advanced-setting/advanced-setting.vue";
+import SquarePickerPopup from "@/components/square-picker-popup/square-picker-popup.vue";
 import {
     createPackSwitchSetting,
     type PackSwitchSetting,
@@ -562,6 +567,7 @@ const {
     montageConfig,
     showUploadCategoryPanel,
     showMaterialLibrary,
+    showSquarePicker,
     showChooseHistory: showMaterialHistory,
     showUploadTip: showMaterialUploadTip,
     uploadMaterialType,
@@ -574,6 +580,7 @@ const {
     handleSelectCategory,
     chooseUploadType: chooseMaterialUploadType,
     handleSelectMaterial,
+    handleSelectSquare,
     handleSelectHistory: handleSelectMaterialHistory,
     previewMaterial,
     handleReplaceMaterial,

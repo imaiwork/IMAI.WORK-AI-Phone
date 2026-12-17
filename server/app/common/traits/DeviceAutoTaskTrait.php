@@ -34,6 +34,7 @@ use app\common\model\sv\SvDeviceCircleLikeReply;
 use app\common\model\sv\SvDeviceCircleLikeReplyAccount;
 use app\common\model\wechat\AiWechatLog;
 use app\common\service\aiPersona\AiPersonaOptionService;
+use app\common\service\aiPersona\InterceptKeywordService;
 use app\common\service\aiPersona\SphClueKeywordService;
 use app\common\service\sv\CircleInteractionActionService;
 use Channel\Client as ChannelClient;
@@ -1161,7 +1162,11 @@ trait DeviceAutoTaskTrait
                     'filteredKeywords' => !empty($setting->filter) ? json_decode($setting->filter, true) : [],
                     'commentCount' => (int)($setting->send_num ?? 0) <= 0 ? 30 : (int)$setting->send_num,
                     'dmCount' => (int)($setting->send_num ?? 0) <= 0 ? 30 : (int)$setting->send_num,
-                    'noteViewCount' => $setting->industry_num ?? 5,
+                    'noteViewCount' => \app\api\logic\device\DyCommentLeadsLogic::resolveAutoNoteViewCount(
+                        (int)($setting->industry_num ?? 0),
+                        (int)($setting->send_num ?? 0),
+                        (int)($dtask->auto_type ?? 0)
+                    ),
                     'industry_type' => $setting->industry_type ?? 0,
                     'city' => $setting->city ?? '',
                     'is_content_author' => $setting->is_content_author ?? 0,
@@ -1256,7 +1261,11 @@ trait DeviceAutoTaskTrait
                     'filteredKeywords' => !empty($setting->filter) ? json_decode($setting->filter, true) : [],
                     'commentCount' => (int)($setting->send_num ?? 0) <= 0 ? 30 : (int)$setting->send_num,
                     'dmCount' => (int)($setting->send_num ?? 0) <= 0 ? 30 : (int)$setting->send_num,
-                    'noteViewCount' => $setting->industry_num ?? 5,
+                    'noteViewCount' => \app\api\logic\device\DyCommentLeadsLogic::resolveAutoNoteViewCount(
+                        (int)($setting->industry_num ?? 0),
+                        (int)($setting->send_num ?? 0),
+                        (int)($dtask->auto_type ?? 0)
+                    ),
                     'industry_type' => $setting->industry_type ?? 0,
                     'city' => $setting->city ?? '',
                     'is_content_author' => $setting->is_content_author ?? 0,
@@ -1352,7 +1361,11 @@ trait DeviceAutoTaskTrait
                     'filteredKeywords' => !empty($setting->filter) ? json_decode($setting->filter, true) : [],
                     'commentCount' => (int)($setting->send_num ?? 0) <= 0 ? 30 : (int)$setting->send_num,
                     'dmCount' => (int)($setting->send_num ?? 0) <= 0 ? 30 : (int)$setting->send_num,
-                    'noteViewCount' => $setting->industry_num ?? 5,
+                    'noteViewCount' => \app\api\logic\device\DyCommentLeadsLogic::resolveAutoNoteViewCount(
+                        (int)($setting->industry_num ?? 0),
+                        (int)($setting->send_num ?? 0),
+                        (int)($dtask->auto_type ?? 0)
+                    ),
                     'industry_type' => $setting->industry_type ?? 0,
                     'city' => $setting->city ?? '',
                     'is_content_author' => $setting->is_content_author ?? 0,
@@ -1405,6 +1418,97 @@ trait DeviceAutoTaskTrait
         }
     }
 
+    public static function dyCommentLeadsTask(SvDeviceTask $dtask, Output $output, callable $callback)
+    {
+        try {
+            self::$logtitle = "抖音评论区获客任务{$dtask->device_code}";
+            self::checkOnline($dtask->device_code, 'ws');
+
+            $account = SvLeadScrapingSettingAccount::where('id', $dtask->sub_task_id)
+                ->where('task_type', DeviceEnum::AUTO_TASK_SCENE_DY_COMMENT_LEADS)
+                ->findOrEmpty();
+            if ($account->isEmpty()) {
+                throw new \Exception('抖音评论区获客任务不存在');
+            }
+            $setting = SvLeadScrapingSetting::where('id', $account->scraping_id)
+                ->where('task_type', DeviceEnum::AUTO_TASK_SCENE_DY_COMMENT_LEADS)
+                ->findOrEmpty();
+            if ($setting->isEmpty()) {
+                throw new \Exception('抖音评论区获客任务配置不存在');
+            }
+
+            $scan = is_array($setting->ip_address) ? $setting->ip_address : [];
+            $data = [
+                'type' => DeviceEnum::TASK_DY_COMMENT_LEADS,
+                'appType' => DeviceEnum::ACCOUNT_TYPE_DY,
+                'content' => json_encode([
+                    'task_id' => $dtask->sub_task_id,
+                    'device_task_id' => $dtask->id,
+                    'auto_type' => $dtask->auto_type,
+                    'deviceId' => $dtask->device_code,
+                    'account' => $dtask->account,
+                    'account_type' => DeviceEnum::ACCOUNT_TYPE_DY,
+                    'startTime' => $dtask->start_time,
+                    'endTime' => $dtask->end_time,
+                    'timeInterval' => ($dtask->end_time - $dtask->start_time) / 60,
+                    'keyword' => InterceptKeywordService::normalizeKeywords($setting->industry ?? []),
+                    'filteredKeywords' => InterceptKeywordService::normalizeKeywords($setting->filter ?? []),
+                    'commentContents' => [],
+                    'hasLiked' => 0,
+                    'hasFollowed' => 0,
+                    'is_touch_like' => 0,
+                    'is_touch_follow' => 0,
+                    'is_note_like' => 0,
+                    'is_note_comment' => 0,
+                    'is_note_collect' => 0,
+                    'commentCount' => (int)($setting->send_num ?? 0) <= 0 ? 30 : (int)$setting->send_num,
+                    'noteViewCount' => \app\api\logic\device\DyCommentLeadsLogic::resolveNoteViewCount(
+                        (int)($setting->industry_num ?? 0),
+                        (int)($setting->send_num ?? 0)
+                    ),
+                    'miss_action' => 'skip',
+                    'contact_phone' => (int)($scan['contact_phone'] ?? 1),
+                    'contact_wechat' => (int)($scan['contact_wechat'] ?? 1),
+                    'scan_bio' => 1,
+                    'scan_cover' => 1,
+                    'scan_dyid' => 0,
+                    'msg' => '抖音评论区获客任务运行',
+                ], JSON_UNESCAPED_UNICODE),
+                'deviceId' => $dtask->device_code,
+                'appVersion' => DeviceEnum::APP_VERSION,
+                'messageId' => 0,
+            ];
+            self::setLog($data, 'dy_comment_leads');
+            $output->writeln(json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+            $channel = "device.{$dtask->device_code}.message";
+            ChannelClient::connect('127.0.0.1', env('WORKERMAN.CHANNEL_PROT', 2206));
+            ChannelClient::publish($channel, [
+                'data' => json_encode($data),
+            ]);
+
+            $account->status = DeviceEnum::TASK_STATUS_RUNNING;
+            $account->update_time = time();
+            $account->save();
+
+            if (is_callable($callback)) {
+                return $callback([
+                    'status' => 1,
+                    'remark' => '任务执行中',
+                ]);
+            }
+        } catch (\Throwable $th) {
+            self::setLog($th->getTraceAsString(), 'dy_comment_leads');
+            $output->writeln('任务执行失败：' . $th->getMessage());
+            if (is_callable($callback)) {
+                return $callback([
+                    'status' => 3,
+                    'remark' => '任务执行失败：' . self::getErrorMsg($th),
+                ]);
+            }
+            throw new \Exception($th->getMessage(), $th->getCode());
+        }
+    }
 
     // 接管任务
     public static function rpaTakeoverTask(SvDeviceTask $dtask, Output $output, callable $callback)

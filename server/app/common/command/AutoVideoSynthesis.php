@@ -114,6 +114,7 @@ class AutoVideoSynthesis extends Command
             ->field('d.*, p.is_configured, p.status, p.persona_type, p.publish_mode')
             ->join('ai_persona p', 'd.persona_id = p.id')
             ->where('d.auto_type', 1)//自动化操作
+            ->whereRaw(SvDevice::autoCreateTodaySql('d'))
             ->where('d.synthesis_m', 0)//社媒任务没有完成
             // 过渡期交集条件：旧布尔锁与完成日期都判定"今天未完成"才挑选，日期化稳定后旧条件下线
             ->whereRaw(SvDevice::synthesisPendingDateSql(SvDevice::SYNTHESIS_SCENE_SOCIAL, 'd'))

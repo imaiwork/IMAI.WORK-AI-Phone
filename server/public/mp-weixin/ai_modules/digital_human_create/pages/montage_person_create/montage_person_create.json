@@ -21,6 +21,7 @@
     "tokens-cost": "../../../../components/tokens-cost/tokens-cost",
     "create-success-pop": "../../components/create-success-pop/create-success-pop",
     "video-cover-upload": "../../components/video-cover-upload/video-cover-upload",
-    "advanced-setting": "../../components/advanced-setting/advanced-setting"
+    "advanced-setting": "../../components/advanced-setting/advanced-setting",
+    "square-picker-popup": "../../../../components/square-picker-popup/square-picker-popup"
   }
 }

@@ -37,6 +37,7 @@ use app\common\service\aiPersona\PersonaRunModeSwitchService;
 use app\common\service\auto\AutoTaskSceneConfigService;
 use app\common\service\auto\AutoTaskSceneScheduleSyncService;
 use app\common\service\digitalHuman\DefaultPublicAnchorProvisionService;
+use app\common\service\CopyGuard;
 use app\common\service\digitalHuman\DefaultPublicVoiceProvisionService;
 use app\common\service\FileService;
 use Exception;
@@ -75,10 +76,10 @@ class AiPersonaLogic extends ApiLogic
             $output = json_decode($result['output'], true);
 
             $personaRule->clue_keywords = $output['target_industry'] ?? [];
-            $personaRule->clue_acquire_keywords   = $output['video_search_keywords'] ?? [];
+            $personaRule->clue_acquire_keywords   = \app\common\service\aiPersona\InterceptKeywordService::normalizeAiGeneratedKeywords($output['video_search_keywords'] ?? []);
             $personaRule->clue_intercept_keywords = $output['comment_clue_keywords'] ?? [];
-            $personaRule->clue_comment_scripts    = $output['comment_drainage_scripts'] ?? [];
-            $personaRule->clue_dm_scripts         = $output['dm_interception_scripts'] ?? [];
+            $personaRule->clue_comment_scripts    = \app\common\service\CopyWelfareGuard::dropCommentScripts($output['comment_drainage_scripts'] ?? []);
+            $personaRule->clue_dm_scripts         = \app\common\service\CopyWelfareGuard::dropGuideScripts($output['dm_interception_scripts'] ?? []);
             $personaRule->update_time             = time();
             $personaRule->is_clue_updated              = 1;
             $personaRule->save();
@@ -139,8 +140,9 @@ class AiPersonaLogic extends ApiLogic
             $result = $response['data']['content'];
             $output = json_decode($result['output'], true);
 
-            $personaRule->wechat_add_friend_script = $output['friend_request_scripts'] ?? [];
-            $personaRule->wechat_comment_speech    = $output['moments_comment_scripts'] ?? [];
+            $friendScripts = \app\common\service\CopyWelfareGuard::dropGuideScripts($output['friend_request_scripts'] ?? []);
+            $personaRule->wechat_add_friend_script = array_slice($friendScripts, 0, 1);
+            $personaRule->wechat_comment_speech    = \app\common\service\CopyWelfareGuard::dropGuideScripts($output['moments_comment_scripts'] ?? []);
             $personaRule->update_time              = time();
             $personaRule->is_wechat_updated              = 1;
             $personaRule->save();
@@ -175,8 +177,11 @@ class AiPersonaLogic extends ApiLogic
             $unit = \app\api\logic\service\TokenLogService::checkToken($persona->user_id, $tokenScene); // 添加辅助参数
 
             $personaRule = self::getPersonaRule($persona);
+            if ($personaRule === false || $personaRule->isEmpty()) {
+                throw new Exception(self::getError() ?: '人设配置不存在');
+            }
             $response = \app\common\service\ToolsService::Coze()->getHotWords([
-                'keywords' => $personaRule->clue_content,
+                'keywords' => self::buildHotWordsKeywords($persona, $personaRule),
             ]);
 
             if ((int)$response['code'] !== 10000 || !isset($response['data']['content'])) {
@@ -1821,8 +1826,9 @@ class AiPersonaLogic extends ApiLogic
             }
             // 先校验到期/余额,再生成报告
             TokenLogService::checkToken((int)self::$uid, 'ai_persona_report');
+            $contents = CopyGuard::attachToContents($params['contents'] ?? []);
             $request = [
-                'Content' => json_encode($params['contents'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'Content' => json_encode($contents, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 'Model'   => $model
             ];
             $res     = self::flowRequest($request);
@@ -1837,6 +1843,7 @@ class AiPersonaLogic extends ApiLogic
             if (empty($resultKey) || empty($res[$resultKey])) {
                 throw new \Exception('报告生成失败');
             }
+            $res[$resultKey] = CopyGuard::sanitizeReportJson((string)$res[$resultKey]);
             $report   = AiPersonaReport::where(['persona_id' => $params['persona_id'], 'user_id' => self::$uid])->findOrEmpty();
             $saveData = [
                 'user_id'     => self::$uid,

@@ -2,6 +2,7 @@ import useUpload from "@/hooks/useUpload";
 import { useMaterial } from "@/ai_modules/digital_human_create/hooks/useMaterial";
 import { montageConfig, calcMaterialDurationBudget } from "@/enums/montageEnums";
 import { UploadCategoryEnum, UploadAlbumTypeEnum } from "@/enums/appEnums";
+import { SquareKindEnum } from "@/enums/square";
 import { batchGetVideoInfoByUrl } from "@/api/app";
 
 interface UseMaterialStepOptions {
@@ -13,6 +14,7 @@ type Category = UploadAlbumTypeEnum | UploadCategoryEnum;
 export function useMaterialStep({ formData }: UseMaterialStepOptions) {
     const showUploadCategoryPanel = ref(false);
     const showMaterialLibrary = ref(false);
+    const showSquarePicker = ref(false);
     const showChooseHistory = ref(false);
     const showVideoPreview = ref(false);
     const showUploadTip = ref(false);
@@ -121,6 +123,12 @@ export function useMaterialStep({ formData }: UseMaterialStepOptions) {
             uploadMaterialType.value = "creation";
             showChooseHistory.value = true;
         },
+        [UploadCategoryEnum.Square]: () => {
+            showUploadCategoryPanel.value = false;
+            nextTick(() => {
+                showSquarePicker.value = true;
+            });
+        },
     };
 
     const handleSelectCategory = (category: Category): void => CATEGORY_HANDLER_MAP[category]?.();
@@ -141,6 +149,40 @@ export function useMaterialStep({ formData }: UseMaterialStepOptions) {
         });
         replaceMaterialIndex.value = -1;
         showMaterialLibrary.value = false;
+    };
+
+    const mapSquareAssets = (rows: any[]): any[] =>
+        rows
+            .map((item) => {
+                const isVideo = Number(item.kind) === SquareKindEnum.VIDEO;
+                const url = String(item.url || item.file_url || "");
+                if (!url) return null;
+                return {
+                    url,
+                    pic: String(item.cover_url || item.thumbnail_url || (isVideo ? "" : url)),
+                    type: isVideo ? "video" : "image",
+                    duration: Number(item.duration_sec ?? item.duration ?? 0),
+                    source: "square",
+                };
+            })
+            .filter(Boolean);
+
+    const handleSelectSquare = async (rows: any[]): Promise<void> => {
+        const rawList = mapSquareAssets(rows);
+        if (!rawList.length) {
+            uni.showToast({ title: "没有可用的广场素材", icon: "none" });
+            return;
+        }
+        const picked =
+            replaceMaterialIndex.value !== -1 ? rawList.slice(0, 1) : rawList;
+        await processAndAppend({
+            rawList: picked,
+            urlField: "url",
+            maxDuration: 59,
+            replaceIndex: replaceMaterialIndex.value,
+        });
+        replaceMaterialIndex.value = -1;
+        showSquarePicker.value = false;
     };
 
     // ─── 从创作记录选择 ──────────────────────────────────────────
@@ -183,6 +225,7 @@ export function useMaterialStep({ formData }: UseMaterialStepOptions) {
         isFirstOpen,
         showUploadCategoryPanel,
         showMaterialLibrary,
+        showSquarePicker,
         showChooseHistory,
         showVideoPreview,
         showUploadTip,
@@ -201,6 +244,7 @@ export function useMaterialStep({ formData }: UseMaterialStepOptions) {
         handleSelectCategory,
         chooseUploadType,
         handleSelectMaterial,
+        handleSelectSquare,
         handleSelectHistory,
         previewMaterial,
         handleReplaceMaterial,

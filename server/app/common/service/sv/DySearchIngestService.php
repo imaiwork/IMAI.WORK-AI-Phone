@@ -17,6 +17,7 @@ use app\common\model\sv\SvDySearchTaskDevice;
 use app\common\model\user\User;
 use app\common\service\display\DySearchIntentionMapper;
 use app\common\service\display\IntentionCustomerService;
+use app\common\service\ToolsService;
 use think\facade\Db;
 use think\facade\Log;
 
@@ -345,6 +346,10 @@ class DySearchIngestService
                     generate_unique_task_id(),
                     $extra
                 );
+                DyClueStationChargeService::charge($userId, $points, '抖音走访获客', [
+                    'task_id' => $taskId,
+                    'device_code' => $deviceCode,
+                ]);
             }
 
             Db::commit();
@@ -1186,6 +1191,16 @@ class DySearchIngestService
             return 'all';
         }
         return $addRule;
+    }
+
+    /**
+     * 用户侧扣费成功后同步扣中台。失败抛错，由调用方回滚本地入库。
+     *
+     * @param array<string, mixed> $extra
+     */
+    public static function chargeStation(int $userId, float $points, string $source, array $extra = []): void
+    {
+        DyClueStationChargeService::charge($userId, $points, $source, $extra);
     }
 
     /**

@@ -36,7 +36,8 @@ class PublicCopyLogic extends ApiLogic
             self::$returnData = PublicCopywritingService::addToPersona(
                 self::$uid,
                 (int)$params['persona_id'],
-                $params['ids'] ?? []
+                $params['ids'] ?? [],
+                (int)($params['force'] ?? 0)
             );
             return true;
         } catch (\Throwable $e) {

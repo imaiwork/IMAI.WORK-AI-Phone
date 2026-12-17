@@ -8,6 +8,7 @@
     "upload-progress": "../../../../components/upload-progress/upload-progress",
     "upload-rule-pop": "../../components/upload-rule-pop/upload-rule-pop",
     "material-duration-bar": "../../components/material-duration-bar/material-duration-bar",
-    "material-container": "../../components/material-container/material-container"
+    "material-container": "../../components/material-container/material-container",
+    "square-picker-popup": "../../../../components/square-picker-popup/square-picker-popup"
   }
 }

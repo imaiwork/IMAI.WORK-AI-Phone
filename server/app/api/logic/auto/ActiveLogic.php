@@ -124,7 +124,11 @@ class ActiveLogic extends ApiLogic
         $item->save();
         Db::startTrans();
         try {
-            $accounts = SvAccount::field('id,account,type,nickname,avatar')->where('type', '<>', 1)->where('user_id', $item->user_id)->where('device_code', $item->device_code)->select();
+            $accounts = SvAccount::field('id,account,type,nickname,avatar')
+                ->whereNotIn('type', [DeviceEnum::ACCOUNT_TYPE_SPH, DeviceEnum::ACCOUNT_TYPE_XHS])
+                ->where('user_id', $item->user_id)
+                ->where('device_code', $item->device_code)
+                ->select();
             if($accounts->isEmpty()){
                 throw new \Exception('该设备没有绑定账号' . $item->device_code);
             }

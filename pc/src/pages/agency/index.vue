@@ -1,5 +1,5 @@
 <template>
-    <div class="h-full flex flex-col min-w-[1000px] pb-4 px-4">
+    <div class="agency-page h-full flex flex-col min-w-0 w-full overflow-hidden pb-3 px-4">
         <template v-if="!isAgent">
             <div class="flex-1 flex flex-col items-center justify-center gap-4">
                 <div class="w-16 h-16 rounded-2xl bg-slate-100 flex items-center justify-center text-slate-300">
@@ -13,19 +13,19 @@
         </template>
 
         <template v-else>
-            <div class="flex justify-between items-end mb-6 gap-4 pt-4 shrink-0">
+            <div class="page-heading flex justify-between items-center gap-4 pt-2 shrink-0">
                 <div>
                     <div class="flex items-center gap-3">
-                        <div class="w-2 h-8 bg-primary rounded-full shadow-[0_0_15px_rgba(0,101,251,0.3)]"></div>
-                        <h1 class="text-2xl font-[1000] text-slate-900 tracking-tight">代理管理中心</h1>
+                        <div class="w-2 h-7 bg-primary rounded-full shadow-[0_0_15px_rgba(0,101,251,0.3)]"></div>
+                        <h1 class="text-xl font-[1000] text-slate-900 tracking-tight">代理管理中心</h1>
                     </div>
-                    <p class="text-slate-400 text-xs font-bold mt-2 ml-5 tracking-[0.1em] uppercase opacity-70">
+                    <p class="page-sub text-slate-400 text-xs font-bold mt-1 ml-5 tracking-[0.1em] uppercase opacity-70">
                         管理您的下级代理资产、用户分销及授权数据
                     </p>
                 </div>
                 <div class="flex items-center gap-3">
                     <button
-                        class="group flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-600 text-sm font-bold hover:bg-slate-50 hover:border-[#0065fb]/30 active:scale-95 transition-all"
+                        class="group flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-slate-200 text-slate-600 text-sm font-bold hover:bg-slate-50 hover:border-[#0065fb]/30 active:scale-95 transition-all"
                         @click="handleOpenAgencyContact">
                         <span class="group-hover:rotate-90 transition-transform duration-500 leading-[0]">
                             <Icon name="el-icon-Setting" />
@@ -36,20 +36,20 @@
             </div>
 
             <div
-                class="shrink-0 relative rounded-[20px] px-8 py-6 overflow-hidden flex items-center justify-between premium-card">
+                class="shrink-0 relative rounded-[20px] px-5 py-3 overflow-hidden flex items-center justify-between premium-card">
                 <div
                     class="absolute inset-0 opacity-[0.15] bg-[radial-gradient(#fff_1px,transparent_1px)] [background-size:16px_16px] [mask-image:linear-gradient(to_bottom,white,transparent)] pointer-events-none"></div>
                 <div
                     class="absolute -right-20 -top-20 w-96 h-96 bg-[#0065fb]/20 rounded-full blur-[80px] animate-pulse-slow pointer-events-none"></div>
 
-                <div class="relative z-10 flex items-center gap-6">
+                <div class="relative z-10 flex items-center gap-4">
                     <div
-                        class="w-12 h-12 bg-[#ffffff]/5 backdrop-blur-md rounded-2xl flex items-center justify-center border border-[#ffffff]/10 text-primary shrink-0">
-                        <Icon name="el-icon-Lightning" :size="24" />
+                        class="premium-icon w-10 h-10 bg-[#ffffff]/5 backdrop-blur-md rounded-2xl flex items-center justify-center border border-[#ffffff]/10 text-primary shrink-0">
+                        <Icon name="el-icon-Lightning" :size="22" />
                     </div>
-                    <div class="flex flex-col justify-center gap-2">
+                    <div class="flex flex-col justify-center gap-1">
                         <div
-                            class="px-3 py-1 rounded-full gap-1.5 bg-[#ffc83c2e] border border-[#ffc83c4d] w-fit select-none"
+                            class="px-3 py-0.5 rounded-full gap-1.5 bg-[#ffc83c2e] border border-[#ffc83c4d] w-fit select-none"
                             v-if="agentUserInfo?.level !== 0"
                             @click="handleLevelTap">
                             <span class="text-[10px] font-black tracking-widest text-[#ffe066]">
@@ -65,7 +65,6 @@
                                 :precision="2"
                                 :value-style="{
                                     color: '#ffffff',
-                                    fontSize: '32px',
                                     fontWeight: '1000',
                                     letterSpacing: '-0.02em',
                                     lineHeight: '1',
@@ -75,8 +74,8 @@
                     </div>
                 </div>
 
-                <div class="relative z-10 flex items-center gap-8">
-                    <div class="flex flex-col justify-center gap-2">
+                <div class="relative z-10 flex items-center gap-6">
+                    <div class="flex flex-col justify-center gap-1">
                         <span class="text-slate-400 text-[10px] font-black uppercase tracking-widest">
                             团队累计充值（含所有层级下级）
                         </span>
@@ -87,7 +86,6 @@
                                 :precision="2"
                                 :value-style="{
                                     color: '#ffffff',
-                                    fontSize: '32px',
                                     fontWeight: '1000',
                                     letterSpacing: '-0.02em',
                                     lineHeight: '1',
@@ -101,21 +99,21 @@
 
                     <button
                         @click="handleInvite"
-                        class="px-6 py-3 bg-primary text-white text-sm font-[1000] rounded-xl hover:bg-[#0056d6] hover:scale-105 active:scale-95 transition-all shadow-light shadow-[#0065fb]/30 flex items-center gap-2">
+                        class="px-5 py-2.5 bg-primary text-white text-sm font-[1000] rounded-xl hover:bg-[#0056d6] hover:scale-105 active:scale-95 transition-all shadow-light shadow-[#0065fb]/30 flex items-center gap-2">
                         <Icon name="el-icon-Plus" />
                         邀请新代理用户
                     </button>
                 </div>
             </div>
 
-            <div class="grow min-h-0 bg-white rounded-[20px] mt-4 flex flex-col border border-br overflow-hidden">
-                <div class="px-8 py-6 flex justify-between items-center gap-6">
+            <div class="grow min-h-0 bg-white rounded-[20px] mt-3 flex flex-col border border-br overflow-hidden">
+                <div class="table-toolbar px-4 py-3 flex justify-between items-center gap-3 flex-wrap">
                     <div class="flex p-1.5 bg-[#f1f5f9]/60 rounded-2xl w-fit">
                         <button
                             v-for="tab in tabsList"
                             :key="tab.id"
                             :class="[
-                                'px-8 py-2.5 text-sm font-[1000] rounded-xl transition-all duration-300',
+                                'px-4 lg:px-8 py-2.5 text-sm font-[1000] rounded-xl transition-all duration-300',
                                 activeTab === tab.id
                                     ? 'bg-white text-primary shadow-sm translate-y-[-1px]'
                                     : 'text-slate-400 hover:text-slate-600',
@@ -128,7 +126,7 @@
                     <div class="flex items-center gap-3">
                         <ElInput
                             v-model="searchQuery"
-                            class="custom-input !w-80"
+                            class="custom-input !w-52 lg:!w-80"
                             :placeholder="activeTab == 1 ? '搜索姓名、手机号...' : '搜索卡密序列号...'"
                             clearable
                             @clear="getLists"
@@ -154,29 +152,36 @@
                     </div>
                 </div>
 
-                <div class="grow min-h-0">
-                    <ElTable :data="pager.lists" height="100%" class="custom-table" v-loading="pager.loading">
+                <div class="grow min-h-0 overflow-hidden">
+                    <ElTable
+                        :data="pager.lists"
+                        height="100%"
+                        class="custom-table agency-user-table"
+                        size="small"
+                        v-loading="pager.loading">
                         <template v-if="activeTab == 1">
-                            <ElTableColumn label="用户信息" min-width="220">
+                            <ElTableColumn label="用户信息" min-width="168" fixed="left">
                                 <template #default="{ row }">
-                                    <div class="flex items-center justify-center gap-4">
-                                        <div class="relative">
+                                    <div class="flex items-center gap-2.5 min-w-0">
+                                        <div class="relative shrink-0">
                                             <div
                                                 class="absolute -inset-1 bg-gradient-to-tr from-primary to-blue-300 rounded-full opacity-10"></div>
                                             <img
                                                 :src="row.avatar"
-                                                class="relative w-11 h-11 rounded-full border-2 border-white object-cover" />
+                                                class="relative w-9 h-9 rounded-full border-2 border-white object-cover" />
                                         </div>
-                                        <div class="flex flex-col">
-                                            <span class="font-[1000] text-slate-800 text-sm">{{ row.nickname }}</span>
-                                            <span class="text-slate-400 text-[11px] font-bold mt-1 tracking-wider">{{
+                                        <div class="flex flex-col min-w-0">
+                                            <span class="font-[1000] text-slate-800 text-sm truncate">{{
+                                                row.nickname
+                                            }}</span>
+                                            <span class="text-slate-400 text-[11px] font-bold mt-0.5 tracking-wider">{{
                                                 row.mobile
                                             }}</span>
                                         </div>
                                     </div>
                                 </template>
                             </ElTableColumn>
-                            <ElTableColumn label="下级人数" min-width="140" align="center">
+                            <ElTableColumn label="下级人数" min-width="88" align="center">
                                 <template #default="{ row }">
                                     <div class="flex flex-col items-center">
                                         <span class="text-slate-900 font-[1000]">{{ getDescendantCount(row) }}</span>
@@ -194,7 +199,7 @@
                                     </div>
                                 </template>
                             </ElTableColumn>
-                            <ElTableColumn label="充值业绩" min-width="160" align="center">
+                            <ElTableColumn label="充值业绩" min-width="108" align="center">
                                 <template #default="{ row }">
                                     <div class="flex flex-col items-center">
                                         <span class="text-slate-900 font-[1000]">￥{{ row.recharge_amount || 0 }}</span>
@@ -206,12 +211,12 @@
                                     </div>
                                 </template>
                             </ElTableColumn>
-                            <ElTableColumn label="可用点数" min-width="120" align="center">
+                            <ElTableColumn label="可用点数" min-width="92" align="center">
                                 <template #default="{ row }">
                                     <span class="text-slate-900 font-[1000]">{{ row.tokens || 0 }}</span>
                                 </template>
                             </ElTableColumn>
-                            <ElTableColumn label="代理等级" min-width="140" align="center">
+                            <ElTableColumn label="代理等级" min-width="96" align="center">
                                 <template #default="{ row }">
                                     <div class="p-1 flex justify-center">
                                         <div :class="getLevelClass(row.level)">
@@ -223,7 +228,7 @@
                                     </div>
                                 </template>
                             </ElTableColumn>
-                            <ElTableColumn label="加入时间" min-width="180" align="center">
+                            <ElTableColumn label="加入时间" min-width="108" align="center">
                                 <template #default="{ row }">
                                     <div class="flex flex-col">
                                         <span class="text-slate-600 text-xs font-bold">
@@ -235,9 +240,9 @@
                                     </div>
                                 </template>
                             </ElTableColumn>
-                            <ElTableColumn label="快捷管理" width="300" align="right" fixed="right">
+                            <ElTableColumn label="快捷管理" width="228" align="right" fixed="right">
                                 <template #default="{ row }">
-                                    <div class="flex justify-end gap-2">
+                                    <div class="flex justify-end flex-wrap gap-1.5">
                                         <button
                                             class="action-btn text-slate-600 bg-slate-50 hover:bg-slate-600 hover:text-white"
                                             @click="handleViewRecharge(row)">
@@ -289,7 +294,7 @@
                         </template>
 
                         <template v-else>
-                            <ElTableColumn label="卡密序列号" min-width="240">
+                            <ElTableColumn label="卡密序列号" min-width="180">
                                 <template #default="{ row }">
                                     <div class="flex items-center justify-center gap-2 group">
                                         <div
@@ -303,7 +308,7 @@
                                     </div>
                                 </template>
                             </ElTableColumn>
-                            <ElTableColumn label="关联套餐" min-width="180" align="center">
+                            <ElTableColumn label="关联套餐" min-width="140" align="center">
                                 <template #default="{ row }">
                                     <div
                                         class="inline-flex flex-col px-3 py-1 bg-slate-50 rounded-xl border border-slate-100">
@@ -314,7 +319,7 @@
                                     </div>
                                 </template>
                             </ElTableColumn>
-                            <ElTableColumn label="生成时间" min-width="180" align="center">
+                            <ElTableColumn label="生成时间" min-width="120" align="center">
                                 <template #default="{ row }">
                                     <div class="flex flex-col">
                                         <span class="text-slate-600 text-xs font-bold">{{
@@ -326,9 +331,9 @@
                                     </div>
                                 </template>
                             </ElTableColumn>
-                            <ElTableColumn label="管理操作" width="200" align="right" fixed="right">
+                            <ElTableColumn label="管理操作" width="168" align="right" fixed="right">
                                 <template #default="{ row }">
-                                    <div class="flex justify-end gap-2">
+                                    <div class="flex justify-end flex-wrap gap-1.5">
                                         <button
                                             @click="copy(row.card_code)"
                                             class="action-btn text-primary bg-[#0065fb]/5 hover:bg-primary hover:text-white">
@@ -352,7 +357,7 @@
                     </ElTable>
                 </div>
 
-                <div class="shrink-0 h-[72px] px-8 flex items-center justify-between bg-[#f8fafc]/50">
+                <div class="table-pager shrink-0 h-14 px-4 flex items-center justify-between bg-[#f8fafc]/50">
                     <span class="text-xs font-medium text-[#94A3B8]"
                         >显示 {{ pager.lists.length }} 条，共 {{ pager.count }} 条{{
                             activeTab == 1 ? "代理用户" : "卡密"
@@ -642,7 +647,7 @@ onMounted(() => {
 
 <style scoped lang="scss">
 .action-btn {
-    @apply px-4 py-1.5 rounded-xl text-[11px] font-black transition-all active:scale-95 border border-[transparent];
+    @apply px-2.5 py-1 rounded-lg text-[11px] font-black whitespace-nowrap transition-all active:scale-95 border border-[transparent];
 }
 
 .premium-card {
@@ -650,6 +655,40 @@ onMounted(() => {
     background-size: 200% auto;
     animation: shimmer 8s ease-in-out infinite;
     border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.premium-card :deep(.el-statistic__number) {
+    font-size: 26px;
+    line-height: 1;
+}
+
+@media (max-height: 900px) {
+    .page-heading {
+        padding-top: 0;
+    }
+
+    .page-sub {
+        display: none;
+    }
+
+    .premium-card {
+        padding-top: 8px;
+        padding-bottom: 8px;
+    }
+
+    .premium-card :deep(.el-statistic__number) {
+        font-size: 20px;
+    }
+
+    .premium-icon {
+        width: 32px;
+        height: 32px;
+    }
+
+    .table-toolbar {
+        padding-top: 8px;
+        padding-bottom: 8px;
+    }
 }
 
 @keyframes shimmer {

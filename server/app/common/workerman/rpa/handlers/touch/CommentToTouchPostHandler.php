@@ -10,6 +10,7 @@ use app\common\model\sv\SvDevice;
 use app\common\model\sv\SvLeadScrapingRecord;
 use app\common\model\sv\SvLeadScrapingSettingAccount;
 use app\common\model\sv\SvLeadScrapingSetting;
+use app\common\service\aiPersona\InterceptKeywordService;
 use app\common\service\sv\ShutoffDmTouchHelper;
 
 use app\common\model\user\User;
@@ -115,6 +116,15 @@ class CommentToTouchPostHandler extends BaseMessageHandler
                 'touch_content'       => $mapped['touch_content'],
             ];
             SvLeadScrapingRecord::create($insert);
+            try {
+                InterceptKeywordService::consumeIfSearched(
+                    $setting,
+                    $task,
+                    (string)($insert['industry_keyword'] ?? '')
+                );
+            } catch (\Throwable $consumeEx) {
+                $this->setLog('截流搜过删词失败:' . $consumeEx->getMessage(), 'touch');
+            }
             return [
                 'ok' => 1, //是否处理 1是 0 否
             ];

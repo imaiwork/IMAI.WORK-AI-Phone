@@ -669,18 +669,18 @@ class ViralRewriterHandler extends BaseMessageHandler
 
     private function buildTikHubImageDownloadCandidates(array $item): array
     {
-        $candidates = [];
-        foreach (['original', 'url_size_large', 'url_8k', 'url'] as $key) {
+        $raw = [];
+        foreach (['original', 'url_size_large', 'url_8k', 'url', 'url_default', 'url_pre', 'origin_url'] as $key) {
             if (empty($item[$key]) || !is_scalar($item[$key])) {
                 continue;
             }
             $url = $this->normalizeTikHubImageUrl((string)$item[$key]);
-            if ($url !== '' && !in_array($url, $candidates, true)) {
-                $candidates[] = $url;
+            if ($url !== '') {
+                $raw[] = $url;
             }
         }
 
-        return $candidates;
+        return \app\common\service\aiPersona\XhsNoteImageUrlHelper::mergeDownloadCandidates($raw);
     }
 
     private function downloadXhsImageWithFallback(array $candidateUrls): string

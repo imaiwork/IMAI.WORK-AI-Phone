@@ -53,6 +53,10 @@ class ToolsLogic extends BaseLogic
             $num = (int)$params['targetCount'];
             $unit = TokenLogService::checkToken($params['user_id'], 'sph_search_terms');
             $tokenCode = AccountLogEnum::TOKENS_DEC_SPH_SEARCH_TERMS;
+            $typeName = ((string)($params['scene'] ?? '') === 'dy_comment_leads_search_terms')
+                ? '抖音评论区获客关键词'
+                : '';
+            unset($params['scene']);
             $res = \app\common\service\ToolsService::Sv()->getSearchTerms($params);
             if ($res['code'] == 10000) {
                 $points = round($num * $unit, 2);
@@ -66,12 +70,15 @@ class ToolsLogic extends BaseLogic
                     }else{
                         $extra = ['手动生成线索词' => $num . '个'];
                     }
+                    if ($typeName !== '') {
+                        $extra['调用类型'] = $typeName;
+                    }
 
                     //记录日志
                     AccountLogLogic::recordUserTokensLog(true, $params['user_id'], $tokenCode, $points, $task_id, $extra);
                 }
                 if (isset($res['data']['content']) && count($res['data']['content']) > 0) {
-                    self::$returnData = $res['data']['content'];
+                    self::$returnData = \app\common\service\aiPersona\InterceptKeywordService::normalizeAiGeneratedKeywords($res['data']['content']);
                 } else {
                     self::setError('生成失败');
                     return false;

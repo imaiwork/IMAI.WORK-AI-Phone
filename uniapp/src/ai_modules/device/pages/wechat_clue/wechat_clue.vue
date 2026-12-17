@@ -88,7 +88,7 @@
 
 <script setup lang="ts">
 import { getTaskList } from "@/api/sph";
-import { getDySearchTaskList } from "@/api/device";
+import { getDySearchTaskList, getDyCommentLeadsTaskList } from "@/api/device";
 import { ListenerTypeEnum, ClueSourceEnum, DY_SEARCH_PICKABLE_STATUS } from "@/ai_modules/device/enums";
 import ClueCard from "@/ai_modules/device/components/clue-card/clue-card.vue";
 import { useEventBusManager } from "@/hooks/useEventBusManager";
@@ -102,11 +102,18 @@ const selectedList = ref<number[]>([]);
 // 从哪种获客任务里挑线索：视频号自动获线索 或 抖音账号搜寻获客
 const source = ref<ClueSourceEnum>(ClueSourceEnum.AUTO_CLUE);
 const isDySearch = computed(() => source.value === ClueSourceEnum.DY_SEARCH);
-const pageTitle = computed(() => (isDySearch.value ? "抖音获客线索" : "线索列表"));
+const isDyCommentLeads = computed(() => source.value === ClueSourceEnum.DY_COMMENT_LEADS);
+const usesClueTotal = computed(() => isDySearch.value || isDyCommentLeads.value);
+const pageTitle = computed(() => {
+    if (isDySearch.value) return "抖音获客线索";
+    if (isDyCommentLeads.value) return "抖音评论区获客线索";
+    return "线索列表";
+});
 
 onLoad((options: any) => {
-    if (Number(options?.source) === ClueSourceEnum.DY_SEARCH) {
-        source.value = ClueSourceEnum.DY_SEARCH;
+    const nextSource = Number(options?.source);
+    if (nextSource === ClueSourceEnum.DY_SEARCH || nextSource === ClueSourceEnum.DY_COMMENT_LEADS) {
+        source.value = nextSource;
     }
 });
 
@@ -114,13 +121,17 @@ onLoad((options: any) => {
 const toCardData = (item: any) => ({
     name: item.name,
     time: item.create_time,
-    total: isDySearch.value ? item.clue_total : item.crawl_number,
-    added: isDySearch.value ? item.added_count : item.completed_add_count,
+    total: usesClueTotal.value ? item.clue_total : item.crawl_number,
+    added: usesClueTotal.value ? item.added_count : item.completed_add_count,
 });
 
 const queryList = async (page_no: number, page_size: number) => {
     try {
-        const api = isDySearch.value ? getDySearchTaskList : getTaskList;
+        const api = isDyCommentLeads.value
+            ? getDyCommentLeadsTaskList
+            : isDySearch.value
+              ? getDySearchTaskList
+              : getTaskList;
         const { lists } = await api({ page_no, page_size });
         pagingRef.value.complete(lists);
     } catch (error) {
@@ -135,6 +146,11 @@ const handleSelect = (index: number, item: any) => {
             uni.$u.toast("该任务还没结束，暂时取不到线索");
             return;
         }
+        if (Number(item.clue_total) === 0) {
+            uni.$u.toast("该线索没有可采集数量");
+            return;
+        }
+    } else if (isDyCommentLeads.value) {
         if (Number(item.clue_total) === 0) {
             uni.$u.toast("该线索没有可采集数量");
             return;

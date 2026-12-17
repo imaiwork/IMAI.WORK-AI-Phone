@@ -22,10 +22,12 @@ use app\common\model\user\User;
 use app\common\service\aiPersona\AgentConfigService;
 use app\common\service\chat\ChatBillingService;
 use app\common\service\chat\ChatModelsService;
+use app\common\service\CopyGuard;
 use app\common\service\FileService;
 use app\common\service\MemberService;
 use app\common\service\WordsService;
 use GuzzleHttp\Client;
+use think\facade\Log;
 
 class ChatLogic extends ApiLogic
 {
@@ -131,9 +133,32 @@ class ChatLogic extends ApiLogic
             $params['context_num']       = $robot['context_num'];       //上下文数
             $modelId = (int)$robot['model_id'];
             $modelSubId = (int)$robot['model_sub_id'];
+
+            if ($modelSubId > 0) {
+                // 智能体引用的模型已下架/被删除时回落到业务默认模型，避免历史脏数据阻断对话
+                $resolved = ChatModelsService::resolveUsableChatModel($modelId, $modelSubId);
+                if (empty($resolved)) {
+                    self::setError('对话模型已被下架了');
+                    return false;
+                }
+                if (!empty($resolved['fallback'])) {
+                    Log::warning('智能体对话模型不可用，已回落默认模型', [
+                        'robot_id' => (int)$robot['id'],
+                        'old_model_id' => $modelId,
+                        'old_model_sub_id' => $modelSubId,
+                        'new_model_id' => $resolved['model_id'],
+                        'new_model_sub_id' => $resolved['model_sub_id'],
+                    ]);
+                }
+                $modelId = $resolved['model_id'];
+                $modelSubId = $resolved['model_sub_id'];
+                $params['model'] = $resolved['alias'];
+            } else {
+                // 未配置模型的智能体（如 Coze 工作流）保持原有行为，不做兜底
+                $params['model'] = ModelsCost::where('id', $modelSubId)->value('alias');
+            }
             $params['model_id'] = $modelId;
             $params['model_sub_id'] = $modelSubId;
-            $params['model'] = ModelsCost::where('id', $modelSubId)->value('alias');  //模型
 
             // 分享对话按创建者会员能力;站内团队共享仍按能力主体解析
             if ($isShareChat) {
@@ -291,6 +316,28 @@ class ChatLogic extends ApiLogic
                 }
             }
         } else {
+            if ($modelSubId > 0) {
+                // 用户选择的模型/偏好已下架时回落到业务默认模型，避免历史偏好阻断对话
+                $resolved = ChatModelsService::resolveUsableChatModel($modelId, $modelSubId);
+                if (empty($resolved)) {
+                    self::setError('对话模型已被下架了');
+                    return false;
+                }
+                if (!empty($resolved['fallback'])) {
+                    Log::warning('用户对话模型不可用，已回落默认模型', [
+                        'user_id' => (int)self::$uid,
+                        'old_model_id' => $modelId,
+                        'old_model_sub_id' => $modelSubId,
+                        'new_model_id' => $resolved['model_id'],
+                        'new_model_sub_id' => $resolved['model_sub_id'],
+                    ]);
+                }
+                $modelId = $resolved['model_id'];
+                $modelSubId = $resolved['model_sub_id'];
+                $params['model'] = $resolved['alias'];
+                $params['model_id'] = $modelId;
+                $params['model_sub_id'] = $modelSubId;
+            }
             try {
                 ChatModelsService::assertChatModelUsable(
                     $modelId,
@@ -492,14 +539,12 @@ class ChatLogic extends ApiLogic
         }
 
         if (isset($params['robot_id']) && $params['robot_id'] != 0 && $params['robot_id'] != '0') {
-            $robot_set = KbRobot::where('id', $params['robot_id'])->value('roles_prompt');
-            if (!empty($robot_set)) {
-                $text   = "你的角色设定是：" . $robot_set . "\n";
-                $logs[] = [
-                    'role'    => 'user',
-                    'content' => str_replace('"', "'", $text),
-                ];
-            }
+            $robot_set = (string)KbRobot::where('id', $params['robot_id'])->value('roles_prompt');
+            $text   = "你的角色设定是：" . CopyGuard::appendToKeywords($robot_set) . "\n";
+            $logs[] = [
+                'role'    => 'user',
+                'content' => str_replace('"', "'", $text),
+            ];
         }
 
 
@@ -535,6 +580,8 @@ class ChatLogic extends ApiLogic
             'gemini-2.5-flash',
             'gemini-2.0-flash',
             'gemma-3-4b-it',
+            'gemini-3-flash-preview',
+            'gemini-3-pro-preview',
             'gemini-3.1-pro-preview',
             'gemma-4-31b-it'
         ];
@@ -645,14 +692,12 @@ class ChatLogic extends ApiLogic
         }
 
         if (isset($params['robot_id']) && $params['robot_id'] != 0 && $params['robot_id'] != '0') {
-            $robot_set = KbRobot::where('id', $params['robot_id'])->value('roles_prompt');
-            if (!empty($robot_set)) {
-                $text   = "你的角色设定是：" . $robot_set . "\n";
-                $logs[] = [
-                    'role'    => 'user',
-                    'content' => str_replace('"', "'", $text),
-                ];
-            }
+            $robot_set = (string)KbRobot::where('id', $params['robot_id'])->value('roles_prompt');
+            $text   = "你的角色设定是：" . CopyGuard::appendToKeywords($robot_set) . "\n";
+            $logs[] = [
+                'role'    => 'user',
+                'content' => str_replace('"', "'", $text),
+            ];
         }
 
 
@@ -687,6 +732,8 @@ class ChatLogic extends ApiLogic
             'gemini-2.5-flash',
             'gemini-2.0-flash',
             'gemma-3-4b-it',
+            'gemini-3-flash-preview',
+            'gemini-3-pro-preview',
             'gemini-3.1-pro-preview',
             'gemma-4-31b-it'
         ];
@@ -1487,6 +1534,26 @@ class ChatLogic extends ApiLogic
         try {
             $where[] = ['user_id', '=', $userId];
             if (!empty($params['model_id']) && !empty($params['model_sub_id'])) {
+                $usablePairs = ChatModelsService::enabledChatModelPairMap();
+                $requestedModelId = (int)$params['model_id'];
+                $requestedSubId   = (int)$params['model_sub_id'];
+                if (($usablePairs[$requestedSubId] ?? null) !== $requestedModelId) {
+                    // 用户偏好/前端本地保存了已下架模型时，读取设置也回落到默认模型
+                    $resolved = ChatModelsService::resolveUsableChatModel($requestedModelId, $requestedSubId);
+                    if (!empty($resolved)) {
+                        Log::warning('用户模型偏好不可用，已回落默认模型', [
+                            'user_id' => $userId,
+                            'old_model_id' => $requestedModelId,
+                            'old_model_sub_id' => $requestedSubId,
+                            'new_model_id' => $resolved['model_id'],
+                            'new_model_sub_id' => $resolved['model_sub_id'],
+                        ]);
+                        $requestedModelId = (int)$resolved['model_id'];
+                        $requestedSubId   = (int)$resolved['model_sub_id'];
+                        $params['model_id']     = $requestedModelId;
+                        $params['model_sub_id'] = $requestedSubId;
+                    }
+                }
                 $where[] = ['model_id', '=', $params['model_id']];
                 $where[] = ['model_sub_id', '=', $params['model_sub_id']];
                 $result  = ModelsSetting::field('id, model_id, model_sub_id, top_p, temperature, presence_penalty, frequency_penalty, max_tokens, context_num, logprobs,top_logprobs,is_default')
@@ -1529,6 +1596,15 @@ class ChatLogic extends ApiLogic
                 ->where($where)
                 ->select()
                 ->toArray();
+            // 历史上已下架模型的偏好行不再返回（只读过滤，不删除数据）
+            $usablePairs = ChatModelsService::enabledChatModelPairMap();
+            $filterUsable = static function (array $rows) use ($usablePairs): array {
+                return array_values(array_filter($rows, static function (array $row) use ($usablePairs): bool {
+                    return ($usablePairs[(int)$row['model_sub_id']] ?? null) === (int)$row['model_id'];
+                }));
+            };
+            $userModelsSetting = $filterUsable($userModelsSetting);
+            $modelsSetting     = $filterUsable($modelsSetting);
             if (count($userModelsSetting) == 0) {
                 $result = $modelsSetting;
             }

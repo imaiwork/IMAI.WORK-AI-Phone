@@ -26,7 +26,9 @@
                                             :class="item.class"
                                             ref="paragraphRef"
                                             @click="handleParagraphClick(item.Words)">
-                                            <span v-for="word in item.Words" :class="word.class">{{ word.Text }}</span>
+                                            <span v-for="(word, wordIndex) in item.Words" :class="word.class">{{
+                                                word.Text
+                                            }}{{ needWordSpace(item.Words, wordIndex) ? " " : "" }}</span>
                                             <template v-if="detail.translation">
                                                 <ElDivider class="!border-t-[#f0f0f0] !my-3" />
                                                 <div class="break-all leading-[24px]">
@@ -217,6 +219,16 @@ const getParagraphBeginTime = (words: any) => {
     if (words && words.length == 0) return "00:00";
     const beginTime = words[0].Start;
     return formatAudioTime(beginTime / 1000);
+};
+
+// 英文单词之间补空格（中文和标点之间不加）
+const LATIN_END = /[A-Za-z0-9][.,;:!?'"’)\]]?$/;
+const LATIN_START = /^["'‘“(\[]?[A-Za-z0-9]/;
+const needWordSpace = (words: any[], index: number) => {
+    if (index <= 0) return false;
+    return (
+        LATIN_END.test(String(words[index - 1]?.Text ?? "")) && LATIN_START.test(String(words[index]?.Text ?? ""))
+    );
 };
 
 // 点击当前段落更新音频播放时间

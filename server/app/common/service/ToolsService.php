@@ -182,6 +182,9 @@ class ToolsService
      */
     public function setRequest(array $params = []): self
     {
+        if (!empty($params['model']) && is_string($params['model'])) {
+            $params['model'] = \app\common\service\chat\ChatModelUpstreamAlias::resolve($params['model']);
+        }
         $this->request = $params;
 
         return $this;
@@ -1419,7 +1422,9 @@ class ChatService
      */
     private function request(array $params): ToolsService
     {
-
+        if (!empty($params['model'])) {
+            $params['model'] = \app\common\service\chat\ChatModelUpstreamAlias::resolve((string)$params['model']);
+        }
         $app = app(ToolsService::class)->setRequest($params);
 
         return $app;
@@ -1685,22 +1690,30 @@ class CozeService
 
     public function text($params): array
     {
-        return app(ToolsService::class)
+        if (isset($params['keywords']) && is_string($params['keywords'])) {
+            $params['keywords'] = CopyGuard::appendToKeywords($params['keywords']);
+        }
+        $response = app(ToolsService::class)
             ->setApiUrl('/api/coze/text')
             ->setRequest($params)
             ->setMethod('POST')
             ->send()
             ->response;
+        return self::sanitizeCopyResponse($response);
     }
 
     public function title($params): array
     {
-        return app(ToolsService::class)
+        if (isset($params['keywords']) && is_string($params['keywords'])) {
+            $params['keywords'] = CopyGuard::appendToKeywords($params['keywords']);
+        }
+        $response = app(ToolsService::class)
             ->setApiUrl('/api/coze/title')
             ->setRequest($params)
             ->setMethod('POST')
             ->send()
             ->response;
+        return self::sanitizeCopyResponse($response);
     }
 
     public function puzzle($params): array
@@ -1715,31 +1728,62 @@ class CozeService
 
     public function newsmixcuttitle($params): array
     {
-        return app(ToolsService::class)
+        if (isset($params['keywords']) && is_string($params['keywords'])) {
+            $params['keywords'] = CopyGuard::appendToKeywords($params['keywords']);
+        }
+        $response = app(ToolsService::class)
             ->setApiUrl('/api/coze/newsmixcuttitle')
             ->setRequest($params)
             ->setMethod('POST')
             ->send()
             ->response;
+        return self::sanitizeCopyResponse($response);
     }
 
     public function settext($params): array
     {
-        return app(ToolsService::class)
+        if (isset($params['keywords']) && is_string($params['keywords'])) {
+            $params['keywords'] = CopyGuard::appendToKeywords($params['keywords']);
+        }
+        $response = app(ToolsService::class)
             ->setApiUrl('/api/coze/settext')
             ->setRequest($params)
             ->setMethod('POST')
+            ->setTimeout(10, 180)
             ->send()
             ->response;
+        return self::sanitizeCopyResponse($response);
     }
     public function setseniortext($params): array
     {
-        return app(ToolsService::class)
+        if (isset($params['keywords']) && is_string($params['keywords'])) {
+            $params['keywords'] = CopyGuard::appendToKeywords($params['keywords']);
+        }
+        $response = app(ToolsService::class)
             ->setApiUrl('/api/coze/setseniortext')
             ->setRequest($params)
             ->setMethod('POST')
             ->send()
             ->response;
+        return self::sanitizeCopyResponse($response);
+    }
+
+    /**
+     * @param mixed $response
+     * @return mixed
+     */
+    private static function sanitizeCopyResponse($response)
+    {
+        if (!is_array($response)) {
+            return $response;
+        }
+        if (isset($response['data'])) {
+            $response['data'] = CopyGuard::sanitizeValue($response['data']);
+        }
+        if (isset($response['content'])) {
+            $response['content'] = CopyGuard::sanitizeValue($response['content']);
+        }
+        return $response;
     }
 
 
@@ -1769,6 +1813,7 @@ class CozeService
             ->setApiUrl('/api/coze/clue')
             ->setRequest($params)
             ->setMethod('POST')
+            ->setTimeout(10, 180)
             ->send()
             ->response;
     }
@@ -1779,6 +1824,7 @@ class CozeService
             ->setApiUrl('/api/coze/wechattouch')
             ->setRequest($params)
             ->setMethod('POST')
+            ->setTimeout(10, 180)
             ->send()
             ->response;
     }
@@ -3398,6 +3444,9 @@ class WechatService
     {
 
         $params['action'] = 'chat';
+        if (!empty($params['model'])) {
+            $params['model'] = \app\common\service\chat\ChatModelUpstreamAlias::resolve((string)$params['model']);
+        }
         return app(ToolsService::class)
             ->setApiUrl('/api/chat/completions')
             ->setRequest($params)
@@ -4401,6 +4450,17 @@ function ToolsCurlPostRequest(
     curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, false);
     curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $methodUpper);
 
+    if (ToolsCurlProgressHook::has()) {
+        // 本机 PHP 编译时 libcurl 头较旧，未导出 CURLOPT_XFERINFOFUNCTION，
+        // 回退到等价的 CURLOPT_PROGRESSFUNCTION（libcurl 仍支持，约 1s 回调一次）。
+        $progressOption = defined('CURLOPT_XFERINFOFUNCTION') ? CURLOPT_XFERINFOFUNCTION : CURLOPT_PROGRESSFUNCTION;
+        curl_setopt($ch, CURLOPT_NOPROGRESS, false);
+        curl_setopt($ch, $progressOption, static function (): int {
+            ToolsCurlProgressHook::run();
+            return 0;
+        });
+    }
+
     // 规范化请求头，统一转换为标准格式（首字母大写）
     $normalizedHeaders = [];
     foreach ($headers as $key => $value) {
@@ -4613,6 +4673,8 @@ function ToolsStreamCallback($eventData, $request, &$response): int
         'gemini-2.5-flash',
         'gemini-2.0-flash',
         'gemma-3-4b-it',
+        'gemini-3-flash-preview',
+        'gemini-3-pro-preview',
         'gemini-3.1-pro-preview',
         'gemma-4-31b-it'
     ];
@@ -4960,6 +5022,7 @@ class SvService
             ->setApiUrl('/api/sv/searchText/create')
             ->setRequest($params)
             ->setMethod('POST')
+            ->setTimeout(10, 180)
             ->send()
             ->response;
     }
@@ -5036,15 +5099,25 @@ class SvService
 
     public function getPublishContent(array $params = []): array
     {
+        if (isset($params['keywords']) && is_string($params['keywords'])) {
+            $params['keywords'] = CopyGuard::appendToKeywords($params['keywords']);
+        }
         $params['channelVersion'] = 3;
         $params['now'] = time();
-        return app(ToolsService::class)
+        $response = app(ToolsService::class)
             ->setApiUrl('/api/coze/text')
             ->setRequest($params)
             ->setMethod('POST')
             ->setTimeout(10, 180)
             ->send()
             ->response;
+        if (isset($response['data'])) {
+            $response['data'] = CopyGuard::sanitizeValue($response['data']);
+        }
+        if (isset($response['content'])) {
+            $response['content'] = CopyGuard::sanitizeValue($response['content']);
+        }
+        return $response;
     }
 
 
@@ -5401,6 +5474,22 @@ class ShanjianService
             ->send()
             ->response;
     }
+
+    /**
+     * 智剪包装：成片音频 ASR，回调后用口播原文覆盖谐音字
+     */
+    public function packagingAsr(array $params): array
+    {
+        return app(ToolsService::class)
+            ->setApiUrl('/api/shanjian/asr')
+            ->setMethod('POST')
+            ->setRequestAndNotifyUrl($params, '/api/shanjian.shanjianVideoTask/asrnotify', [
+                'user_id' => $params['user_id'],
+                'task_id' => $params['task_id'],
+            ], withToken: true)
+            ->send()
+            ->response;
+    }
 }
 
 class SoraService
@@ -5664,6 +5753,19 @@ class AutomationService
     {
         return app(ToolsService::class)
             ->setApiUrl('/api/automation/shutOff/preciseClues')
+            ->setMethod('POST')
+            ->setRequest($params)
+            ->send()
+            ->response;
+    }
+
+    /**
+     * 抖音获客入库扣费（走访 / 评论区获客）
+     */
+    public function dySearchClue($params): array
+    {
+        return app(ToolsService::class)
+            ->setApiUrl('/api/automation/dySearch/clue')
             ->setMethod('POST')
             ->setRequest($params)
             ->send()

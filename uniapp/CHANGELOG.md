@@ -4,6 +4,8 @@
 
 | 变更日期 | 文件 | 变更人 | 变更说明 |
 | --- | --- | --- | --- |
+| 2026-12-14 | `src/ai_modules/device/hooks/useDeviceAutoSchedule.ts`（新增）、`src/ai_modules/device/pages/detail/detail.vue`、`src/ai_modules/device/pages/setting/setting.vue`、`src/ai_modules/device/pages/custom_date/custom_date.vue`、`src/ai_modules/device/components/calendar/calendar.vue`、`src/pages.json` | my | 设备 24H 节奏可选每天跑或自定义日期（今天起 90 天、最多 60 天）；已过日期灰显不可取消；切回 24H 会带上上次自定义日期。 |
+| 2026-12-07 | `src/ai_modules/device/pages/create_dy_comment_leads/create_dy_comment_leads.vue`、`src/ai_modules/device/pages/create_add_wechat/hooks/useTaskList.ts`、`src/ai_modules/device/pages/wechat_clue/wechat_clue.vue`、`src/packages/pages/customer_leads/collected_contacts.vue`、`src/api/device.ts` | my | 抖音评论区获客创建页支持 AI 生成与词历史；加微任务可从评论区获客任务选线索；客资采集号码标明该来源。 |
 | 2026-12-02 | v2.13.8 版本增量同步 | 陈伟基 | 从 web-master 同步 v2.13.8 对应前端源码、接口及版本声明，配套后端升级。 |
 | 2026-11-26 | `src/ai_modules/person/pages/detail/components/copy-edit-popup.vue`、`src/ai_modules/person/pages/detail/components/copy-group-popup.vue`、`src/ai_modules/person/pages/detail/components/copy-import-popup.vue`、`src/ai_modules/person/pages/detail/components/materials-tab.vue`、`src/ai_modules/person/pages/material_library/components/rule-setting-pop.vue`、`src/api/person.ts` | my | 小程序视频驱动文案可选择素材分组和文案分组，文案库可新建分组，视频剪辑的每个生成类型可指定文案分组。文案来源选了「文案库」后，在使用方式下面按生成类型单独开关指定文案分组；没选文案库时不展示。管理后台未改。 |
 | 2026-11-25 | `src/ai_modules/device/pages/index/index.vue` | my | AI 手机管理的已激活设备卡片新增「发布时标注 AI 标识」开关，调用 `device.device/update` 保存 `is_ai_label`（1 勾选，0 不勾选）。 |

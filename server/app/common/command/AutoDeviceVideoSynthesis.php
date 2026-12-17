@@ -55,6 +55,7 @@ class AutoDeviceVideoSynthesis extends Command
                 ->field('d.*, p.is_configured, p.status, p.persona_type, p.publish_mode')
                 ->join('ai_persona p', 'd.persona_id = p.id')
                 ->where('d.auto_type', 1)
+                ->whereRaw(SvDevice::autoCreateTodaySql('d'))
                 ->where('d.synthesis_m', 0)
                 //->where('p.is_configured', 1)
                 ->where('p.status', 1)

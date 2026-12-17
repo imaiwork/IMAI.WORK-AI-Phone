@@ -32,7 +32,7 @@ class AiPersonaEnterprise extends BaseModel
                     我主要分享的内容是：
                     {$persona->core_value}
 
-                    这个账号整体想呈现的感觉是：
+                    写作语气（只控制说话方式，禁止把这些字写进文案或标题）：
                     {$brand_tone}
 
                     我所在的城市/地点是：

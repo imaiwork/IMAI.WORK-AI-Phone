@@ -112,8 +112,12 @@ const sphTaskList = [
 ]
 
 const DY_SEARCH_FRIEND_ADD_KEY = 'dy_search_friend_add'
+const DY_COMMENT_LEADS_FRIEND_ADD_KEY = 'dy_comment_leads_friend_add'
 
-const douyinTaskList = [{ key: DY_SEARCH_FRIEND_ADD_KEY, label: '自动加好友（抖音账号搜寻获客）' }]
+const douyinTaskList = [
+    { key: DY_SEARCH_FRIEND_ADD_KEY, label: '自动加好友（抖音账号搜寻获客）' },
+    { key: DY_COMMENT_LEADS_FRIEND_ADD_KEY, label: '自动加好友（抖音评论区获客）' }
+]
 
 const manualTaskKeys = [...wechatTaskList, ...sphTaskList, ...douyinTaskList].map(
     (item) => item.key

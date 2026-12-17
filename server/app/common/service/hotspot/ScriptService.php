@@ -235,19 +235,19 @@ class ScriptService
      */
     public static function ensureCtaAppended(string $script, string $cta): string
     {
-        $cta = trim($cta);
+        $cta = \app\common\service\CopyCtaGuard::sanitizeCtaLine(trim($cta));
         if ($cta === '') {
-            return $script;
+            return \app\common\service\CopyGuard::sanitizeText(trim($script));
         }
         $script = trim($script);
         if ($script === '') {
-            return $cta;
+            return \app\common\service\CopyGuard::sanitizeText($cta);
         }
         $normCta = self::normalizeText($cta);
         if ($normCta !== '' && str_contains(self::normalizeText($script), $normCta)) {
-            return $script;
+            return \app\common\service\CopyGuard::sanitizeText($script);
         }
-        return $script . "\n" . $cta;
+        return \app\common\service\CopyGuard::sanitizeText($script . "\n" . $cta);
     }
 
     /**
@@ -757,10 +757,10 @@ class ScriptService
      */
     public static function pickCopywritingTitle(array $payload, string $topic): array
     {
-        $raw = $payload['title2'] ?? null;
+        $raw = $payload['title2'] ?? $payload['title'] ?? null;
         $fromTitle2 = is_scalar($raw) && trim((string)$raw) !== '';
         return [
-            'title' => $fromTitle2 ? trim((string)$raw) : $topic,
+            'title' => $fromTitle2 ? HotspotCopySanitizer::cleanTitle((string)$raw) : $topic,
             'fromTitle2' => $fromTitle2,
         ];
     }
@@ -793,6 +793,12 @@ class ScriptService
             return self::finalizeCopywritingResult($topic, $picked['title'], $script, $hashtags, $shots, $picked['fromTitle2']);
         }
 
+        $labeled = HotspotCopySanitizer::parseLabeled($raw);
+        if ($labeled !== null) {
+            HotspotLog::write('口播文案按热点标题/热点文案栏目拆分：标题=' . $labeled['title']);
+            return self::finalizeCopywritingResult($topic, $labeled['title'], $labeled['script'], [], [], true);
+        }
+
         HotspotLog::write('口播文案JSON解析失败，回落原文：' . HotspotLog::clip($raw, 400));
         $title = $topic;
         $script = trim($raw);
@@ -813,7 +819,8 @@ class ScriptService
         array $shots,
         bool $fromTitle2 = false
     ): array {
-        $finalTitle = $title !== '' ? $title : $topic;
+        $finalTitle = $title !== '' ? HotspotCopySanitizer::cleanTitle($title) : $topic;
+        $script = HotspotCopySanitizer::cleanScript($script);
         $stripped = self::stripLeadingTitle($script, $finalTitle);
         if ($stripped !== $script) {
             HotspotLog::write('口播文案已去掉标题前缀：标题=' . $finalTitle);
@@ -1218,8 +1225,9 @@ class ScriptService
         if (($opt['goal'] ?? '') === 'sell' && trim((string)($opt['product'] ?? '')) !== '') {
             $parts[] = '要推的产品/卖点：' . $opt['product'];
         }
-        if (trim((string)($opt['cta'] ?? '')) !== '') {
-            $parts[] = '结尾引导必须原文原样作为 script 最后一句，不得改写、不得省略：' . $opt['cta'];
+        $cta = \app\common\service\CopyCtaGuard::sanitizeCtaLine(trim((string)($opt['cta'] ?? '')));
+        if ($cta !== '') {
+            $parts[] = '结尾用自然口语收束，意思贴近下面这句，作为 script 最后一句，禁止硬导流套话（私信我/点关注/购物车等）：' . $cta;
         }
 
         $hooks = $analysis['hooks'] ?? [];
@@ -1255,7 +1263,7 @@ class ScriptService
                 $parts[] = '人设定位：' . $persona['tag'];
             }
             if (trim((string)($persona['tone'] ?? '')) !== '') {
-                $parts[] = '说话风格：' . $persona['tone'];
+                $parts[] = \app\common\service\CopyToneGuard::styleClause((string)$persona['tone']);
             }
         }
 

@@ -5,6 +5,7 @@ namespace app\common\model\aiPersona;
 use app\common\model\BaseModel;
 use think\model\concern\SoftDelete;
 
+use app\common\service\CopyGuard;
 use app\common\service\FileService;
 class AiPersona extends BaseModel
 {
@@ -618,7 +619,14 @@ class AiPersona extends BaseModel
     // 获取器：处理报告内容JSON
     public function getReportContentAttr(mixed $value)
     {
-        return $value ? json_decode($value, true) : [];
+        if (!$value) {
+            return [];
+        }
+        $decoded = is_array($value) ? $value : json_decode($value, true);
+        if (!is_array($decoded)) {
+            return [];
+        }
+        return CopyGuard::sanitizeValue($decoded);
     }
 
     // 修改器：处理报告内容JSON

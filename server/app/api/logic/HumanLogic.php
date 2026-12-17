@@ -20,6 +20,7 @@ use app\common\model\ModelConfig;
 use app\common\model\user\User;
 use app\common\model\user\UserTokensLog;
 use app\common\service\ConfigService;
+use app\common\service\CopyGuard;
 use app\common\service\digitalHuman\ChanjingAnchorVideoValidator;
 use app\common\service\digitalHuman\PublicAnchorBindService;
 use app\common\service\FileService;
@@ -3509,11 +3510,12 @@ class HumanLogic extends ApiLogic
 
     public static function copywriting($data){
 
-        $keywords = $data['keywords'] ?? '';
+        $keywords = (string)($data['keywords'] ?? '');
         $number = $data['number'] ?? '';
         if (empty($keywords)  || empty($number)) {
             message('参数错误');
         }
+        $keywords = CopyGuard::appendToKeywords($keywords);
 
         $taskId = generate_unique_task_id();
         $request = [
@@ -3529,10 +3531,12 @@ class HumanLogic extends ApiLogic
             // 对字符串会抛 TypeError（\Error），catch(\Exception) 接不住会直接炸流程。
             if (is_array($result['content'])) {
                 $sanitized = \app\common\service\TextQualityValidator::sanitizeArray($result['content']);
-                $result['content'] = $sanitized['content'];
+                $result['content'] = CopyGuard::sanitizeValue($sanitized['content']);
                 if (!empty($sanitized['warnings'])) {
                     $result['warnings'] = $sanitized['warnings'];
                 }
+            } elseif (is_string($result['content'])) {
+                $result['content'] = CopyGuard::sanitizeText($result['content']);
             }
             self::$returnData = $result;
         } else {

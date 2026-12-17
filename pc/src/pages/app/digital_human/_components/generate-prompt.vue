@@ -484,12 +484,22 @@ const setRandomSubject = () => {
     contentVal.value = randomSubjects[randomIndex];
 };
 
+const asCopyList = (content: unknown): string[] => {
+    if (Array.isArray(content)) {
+        return content.filter((item): item is string => typeof item === "string" && item.trim() !== "");
+    }
+    if (typeof content === "string" && content.trim() !== "") {
+        return [content];
+    }
+    return [];
+};
+
 // ── 构建标题请求参数 ──────────────────────────────────
 const buildTitleParams = (count: number) => ({
     sn: 8,
     keywords: contentVal.value,
     number: count,
-    length: currentPromptValue.value,
+    length: 25,
     type: agentData.engineType,
     persona_id: selectedPersona.value?.id ?? undefined,
 });
@@ -543,9 +553,10 @@ const handleGeneratePrompt = async () => {
                     type: agentData.engineType,
                     persona_id: selectedPersona.value?.id ?? undefined,
                 });
-                if (content && content.length > 0) {
+                const newsContents = asCopyList(content);
+                if (newsContents.length > 0) {
                     resultList.value.shift();
-                    content.forEach((text: string) => {
+                    newsContents.forEach((text: string) => {
                         resultList.value.unshift(reactive({ loading: false, content: text, title: text }));
                     });
                 }
@@ -562,14 +573,16 @@ const handleGeneratePrompt = async () => {
                     }),
                     systemChat(buildTitleParams(generateCount)),
                 ]);
-                if (contentRes.content && contentRes.content.length > 0) {
+                const contents = asCopyList(contentRes.content);
+                const titles = asCopyList(titleRes.content);
+                if (contents.length > 0) {
                     resultList.value.shift();
-                    contentRes.content.forEach((text: string, index: number) => {
+                    contents.forEach((text: string, index: number) => {
                         resultList.value.unshift(
                             reactive({
                                 loading: false,
                                 content: text,
-                                title: titleRes.content?.[index] ?? contentVal.value,
+                                title: titles[index] ?? contentVal.value,
                             }),
                         );
                     });
@@ -597,7 +610,7 @@ const handleGeneratePrompt = async () => {
                 })(),
                 systemChat(buildTitleParams(1)),
             ]);
-            pendingTitle.value = titleRes.content?.[0] ?? contentVal.value;
+            pendingTitle.value = asCopyList(titleRes.content)[0] ?? contentVal.value;
         }
     }
 };

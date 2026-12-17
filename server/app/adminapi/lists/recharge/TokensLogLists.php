@@ -58,14 +58,16 @@ class TokensLogLists extends BaseAdminDataLists implements ListsSearchInterface,
                 $item['avatar']         = FileService::getFileUrl($item['avatar']);
                 $item['team_id']        = (int)($item['team_id'] ?? 0);
                 $item['team_name']      = $item['team_id'] > 0 ? (string)($item['team_name'] ?? '') : '';
-                // ModelConfig 优先（计费模型名），其次枚举描述，避免未配置类型误显示为「充值」
-                $modelName = $modelNames[(int)$item['change_type']] ?? '';
-                $enumName  = AccountLogEnum::getChangeTypeDesc($item['change_type']);
-                $item['type_name'] = $modelName ?: ($enumName ?: ($item['remark'] ?: '未知类型'));
                 $extra = json_decode((string)$item['extra'], true);
                 if (!is_array($extra)) {
                     $extra = [];
                 }
+                // ModelConfig 优先（计费模型名），其次枚举描述，避免未配置类型误显示为「充值」
+                // extra.调用类型：同一扣费接口下按业务覆盖展示名（如抖音评论区获客）
+                $modelName = $modelNames[(int)$item['change_type']] ?? '';
+                $enumName  = AccountLogEnum::getChangeTypeDesc($item['change_type']);
+                $item['type_name'] = (string)($extra['调用类型'] ?? '') ?: ($modelName ?: ($enumName ?: ($item['remark'] ?: '未知类型')));
+                unset($extra['调用类型']);
                 $item['cast_unit']      = '';
 
                 // status=2 为请求失败回滚加回；充值/赠送等正常增加不应标「失败恢复」

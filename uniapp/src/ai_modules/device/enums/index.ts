@@ -49,6 +49,7 @@ export enum CreateTypeEnum {
     CITY_EXPOSURE = "CITY_EXPOSURE", // 同城曝光
     CITY_INTERCEPT = "CITY_INTERCEPT", // 同城截流
     ACCOUNT_SEARCH = "ACCOUNT_SEARCH", // 抖音账号搜寻获客
+    DY_COMMENT_LEADS = "DY_COMMENT_LEADS", // 抖音评论区获客
 }
 
 // 加微任务线索来源，对应 sv.crawlingManual 的 source 字段
@@ -61,6 +62,8 @@ export enum ClueSourceEnum {
     DY_SEARCH = 3,
     // 客资线索动态获取（任务执行时由后端从客资库实时拉取）
     CUSTOMER_LEADS = 4,
+    // 抖音评论区获客任务引用
+    DY_COMMENT_LEADS = 5,
 }
 
 // 线索卡片上显示的来源文案
@@ -69,6 +72,7 @@ export const CLUE_SOURCE_TEXT: Record<ClueSourceEnum, string> = {
     [ClueSourceEnum.AUTO_CLUE]: "获客线索",
     [ClueSourceEnum.DY_SEARCH]: "抖音获客线索",
     [ClueSourceEnum.CUSTOMER_LEADS]: "客资线索",
+    [ClueSourceEnum.DY_COMMENT_LEADS]: "抖音评论区获客线索",
 };
 
 // 抖音获客任务只有已完成/已结束才取得到号，见 CrawlingManualLogic::_getRecordByDySearchClue

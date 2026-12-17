@@ -1204,11 +1204,24 @@ const onReject = async (step: Step) => {
     uni.showLoading({ title: "重新生成中...", mask: true });
     try {
         if (step.id === 7) {
+            // 必须拿解析出的原文仿写，不能把当前口播再送回去。
+            // 当前稿当输入时，提示词会「保留原钩子只改变量」，再叠加 temperature=0 就会几乎一模一样。
+            const original = String(taskDetail.value?.original_text || "").trim() || String(step.doneText || "").trim();
+            const previous = String(step.confirmContent || step.doneText || "").trim();
+            const length =
+                Number(taskDetail.value?.copywriting_length) || original.length || String(step.doneText || "").length || 300;
+            let keywords = original;
+            if (previous && previous !== original) {
+                keywords =
+                    original +
+                    "\n\n请换一套钩子、例子和收尾重新仿写口播，禁止复述或微调下面这一版：\n" +
+                    previous;
+            }
             const res = await getCopyWritingGenerate({
                 sn: 6,
-                keywords: step.doneText,
+                keywords,
                 number: 1,
-                length: step.doneText?.length || 300,
+                length,
             });
             if (res.content?.length > 0) {
                 step.doneText = res.content[0];

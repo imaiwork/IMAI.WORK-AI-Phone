@@ -184,6 +184,19 @@ class DeviceLogic extends SvBaseLogic
                 return false;
             }
 
+            if (array_key_exists('auto_schedule_mode', $params)
+                || array_key_exists('auto_custom_dates', $params)
+                || array_key_exists('auto_type', $params)
+            ) {
+                $scheduleError = SvDevice::fillAutoSchedule($device, $params);
+                if ($scheduleError !== '') {
+                    self::setError($scheduleError);
+                    return false;
+                }
+                if (is_array($params['auto_custom_dates'] ?? null)) {
+                    $params['auto_custom_dates'] = json_encode($params['auto_custom_dates'], JSON_UNESCAPED_UNICODE);
+                }
+            }
             // 更新设备  
             SvDevice::where('id', $device->id)->update($params);
             self::$returnData = $device->refresh()->toArray();

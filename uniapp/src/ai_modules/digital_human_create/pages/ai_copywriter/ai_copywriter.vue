@@ -548,6 +548,17 @@ function useCopywriterGenerate(options: {
     /** 总算力 = 内容算力 + 标题算力 */
     const totalTokenCost = computed(() => tokenCost.value + titleTokenCost.value);
 
+    // 高级文案 sn≠0 可能回字符串；按数组取 [0] 会变成第一个字
+    const asCopyList = (content: unknown): string[] => {
+        if (Array.isArray(content)) {
+            return content.filter((item) => typeof item === "string" && item.trim() !== "");
+        }
+        if (typeof content === "string" && content.trim() !== "") {
+            return [content];
+        }
+        return [];
+    };
+
     // ── 构建 pending 占位列表 ──
     const buildPendingList = (count: number) =>
         Array.from({ length: count }, () => ({ title: "", content: "", status: "pending" }));
@@ -576,7 +587,7 @@ function useCopywriterGenerate(options: {
         sn: 8,
         keywords: input,
         number: count,
-        length: currentPrompt.value.length,
+        length: 25,
         persona_id: selectedPerson.value?.id,
         type: agentData.value.engine,
     });
@@ -626,8 +637,9 @@ function useCopywriterGenerate(options: {
                 persona_id: selectedPerson.value?.id,
                 type: agentData.value.engine,
             });
-            if (res.content?.length > 0) {
-                resultList.value = res.content.map((item: any, index: number) => ({
+            const newsContents = asCopyList(res.content);
+            if (newsContents.length > 0) {
+                resultList.value = newsContents.map((item: any, index: number) => ({
                     title: item,
                     content: item,
                     status: "success",
@@ -655,9 +667,11 @@ function useCopywriterGenerate(options: {
             systemChat(buildTitleParams(input, currentPromptNum.value)),
         ]);
 
-        if (contentRes.content?.length > 0) {
-            resultList.value = contentRes.content.map((item: any, index: number) => ({
-                title: titleRes.content?.[index] ?? `标题 ${index + 1}`,
+        const contents = asCopyList(contentRes.content);
+        const titles = asCopyList(titleRes.content);
+        if (contents.length > 0) {
+            resultList.value = contents.map((item: any, index: number) => ({
+                title: titles[index] || `标题 ${index + 1}`,
                 content: item,
                 status: "success",
                 warning: contentRes.warnings?.find((w: any) => w.index === index) ?? null,

@@ -41,6 +41,9 @@ class SvAddWechatRecordLogic extends SvBaseLogic
             if ((int)($record->dy_search_task_id ?? 0) > 0) {
                 return self::retryDySearch($record);
             }
+            if ((int)($record->dy_comment_leads_task_id ?? 0) > 0) {
+                throw new \Exception('请通过加微任务添加该类线索', 400);
+            }
 
             $account = SvAccount::where('device_code', $record['device_code'])->where('user_id', self::$uid)->findOrEmpty();
             if($account->isEmpty()){

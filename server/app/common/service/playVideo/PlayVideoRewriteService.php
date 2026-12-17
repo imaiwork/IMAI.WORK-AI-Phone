@@ -12,6 +12,9 @@ use app\common\model\chat\Models;
 use app\common\model\chat\ModelsCost;
 use app\common\model\user\User;
 use app\common\service\chat\ChatBillingService;
+use app\common\service\CopyGuard;
+use app\common\service\CopyViolationGuard;
+use app\common\service\CopyWelfareGuard;
 use app\common\service\ToolsService;
 use think\facade\Db;
 use think\facade\Log;
@@ -71,7 +74,8 @@ class PlayVideoRewriteService
             . '2) 保留名场面的语气、梗和节奏——前面的句子尽量少改甚至不改，重点把最后一两句自然过渡到人设的业务/钩子上；'
             . '3) 每句不超过 60 字，口语化、适合演员开口说；'
             . '4) 不要出现"改写""人设"等元话语；'
-            . '5) 只输出 JSON：{"lines":[{"role":"原角色","text":"新台词"}]}，不要任何其他文字。';
+            . '5) 只输出 JSON：{"lines":[{"role":"原角色","text":"新台词"}]}，不要任何其他文字。'
+            . "\n" . CopyWelfareGuard::PROMPT . "\n" . CopyViolationGuard::PROMPT;
         $user = ($templateName !== '' ? "影视片段：{$templateName}\n" : '')
             . "原台词：\n" . implode("\n", $script)
             . "\n\n人设资料：\n" . $personaContext;
@@ -111,7 +115,7 @@ class PlayVideoRewriteService
             }
             $out[] = [
                 'role' => (string)($lines[$i]['role'] ?? ($line['role'] ?? '')),
-                'text' => mb_substr($text, 0, 200),
+                'text' => mb_substr(CopyGuard::sanitizeText($text), 0, 200),
             ];
         }
 

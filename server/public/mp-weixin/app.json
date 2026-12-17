@@ -188,7 +188,8 @@
         "pages/create_group_purchase/create_group_purchase",
         "pages/create_city_exposure/create_city_exposure",
         "pages/create_city_intercept/create_city_intercept",
-        "pages/create_account_search/create_account_search"
+        "pages/create_account_search/create_account_search",
+        "pages/create_dy_comment_leads/create_dy_comment_leads"
       ]
     },
     {

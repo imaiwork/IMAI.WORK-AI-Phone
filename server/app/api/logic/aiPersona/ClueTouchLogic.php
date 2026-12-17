@@ -14,11 +14,13 @@ use app\common\model\sv\SvDeviceTask;
 use app\common\model\aiPersona\AiPersona;
 use app\common\model\aiPersona\AiPersonaTrafficConfig;
 
+use app\api\logic\device\DyCommentLeadsLogic;
 use app\common\model\sv\SvLeadScrapingSetting;
 use app\common\model\sv\SvLeadScrapingSettingAccount;
 use app\common\model\marketing\MarketingTemplateSchedule;
 use app\common\model\aiPersona\AiPersonaAgentConfig;
 use app\common\service\aiPersona\AiPersonaOptionService;
+use app\common\service\aiPersona\InterceptKeywordService;
 use app\common\service\aiPersona\SphClueKeywordService;
 use app\common\service\auto\AutoTaskSceneConfigService;
 use app\common\service\sv\SvDeviceTaskExistenceService;
@@ -47,7 +49,8 @@ class ClueTouchLogic extends BasePersonaLogic
                 \think\facade\Log::channel('auto')->write('更新 -- 客户触达自动任务配置' . json_encode($config->toArray(), JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT), 'clue');
                 \think\facade\Log::channel('auto')->write('更新 -- 客户触达自动任务配置'. json_encode($personaRule->toArray(), JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT), 'clue');
                 $config->clue_keywords = $personaRule->is_clue_updated == 1 || empty($config->clue_keywords) ? $personaRule->clue_keywords : $config->clue_keywords;
-                $config->acquire_keywords = $personaRule->is_clue_updated == 1 || empty($config->acquire_keywords) ? $personaRule->clue_acquire_keywords : $config->acquire_keywords;
+                // 截流视频搜索词用空后不能再用人设第一批 Coze 词回填，否则「用完再生成」还是原词
+                $config->acquire_keywords = $personaRule->is_clue_updated == 1 ? $personaRule->clue_acquire_keywords : $config->acquire_keywords;
                 $config->intercept_keywords = $personaRule->is_clue_updated == 1 || empty($config->intercept_keywords) ? $personaRule->clue_intercept_keywords : $config->intercept_keywords;
                 $config->comment_scripts = $personaRule->is_clue_updated == 1 || empty($config->comment_scripts) ? $personaRule->clue_comment_scripts : $config->comment_scripts;
                 $config->dm_scripts = $personaRule->is_clue_updated == 1 || empty($config->dm_scripts) ? $personaRule->clue_dm_scripts : $config->dm_scripts;
@@ -231,6 +234,9 @@ class ClueTouchLogic extends BasePersonaLogic
                 } else {
                     \think\facade\Log::channel('auto')->write($device->device_code . ' global_option.auto_clues.options.group_clues=0，跳过团购截流任务', 'create');
                 }
+            }
+            if (self::shouldCreateScene($taskScenes, DeviceEnum::AUTO_TASK_SCENE_DY_COMMENT_LEADS)) {
+                $result = SvDeviceTaskExistenceService::mergeSlotResult($result, self::createDyCommentLeadsCron($item, $taskScenes));
             }
 
 
@@ -1055,47 +1061,73 @@ class ClueTouchLogic extends BasePersonaLogic
     {
         $result = SvDeviceTaskExistenceService::emptySlotResult();
         \think\facade\Log::channel('auto')->write($item->device_code . '截流任务生成', 'create');
+
+        $persona = $item->persona ?? null;
+        if (!$persona instanceof AiPersona) {
+            $persona = AiPersona::where('id', (int)$item->persona_id)->findOrEmpty();
+        }
+        if ($persona->isEmpty()) {
+            \think\facade\Log::channel('auto')->write($item->device_code . '截流任务无人设，跳过', 'create');
+            return $result;
+        }
+
+        $agentConfig = \app\common\model\aiPersona\AiPersonaAgentConfig::where([
+            'persona_id'  => $item->persona_id,
+            'user_id'     => $item->user_id,
+            'delete_time' => null
+        ])->findOrEmpty();
+        if ($agentConfig->isEmpty()) {
+            \think\facade\Log::channel('auto')->write('该设备没有绑定智能体' . $item->device_code, 'create');
+            return $result;
+        }
+
+        $date = date('Y-m-d');
+        $slotKeywords = [];
+        $takenKeywords = InterceptKeywordService::collectAssignedKeywordsToday($item, $date);
+        try {
+            InterceptKeywordService::ensureAvailable($item, $persona, $takenKeywords);
+        } catch (\Throwable $refillEx) {
+            \think\facade\Log::channel('auto')->write(
+                $item->device_code . '截流视频搜索词补库失败: ' . $refillEx->getMessage(),
+                'create'
+            );
+            if (!InterceptKeywordService::hasUsableKeyword($item, $takenKeywords)) {
+                $item->remark = '截流视频搜索词补库失败，等待下次重试';
+                $item->update_time = time();
+                $item->save();
+                return $result;
+            }
+            \think\facade\Log::channel('auto')->write(
+                $item->device_code . '截流词库仍有可用词，继续零点建任务',
+                'create'
+            );
+        }
+
         Db::startTrans();
         try {
-            if (empty($item->acquire_keywords)) {
-                \think\facade\Log::channel('auto')->write('该设备截流行业词为空' . $item->device_code, 'create');
-                Db::commit();
-                return $result;
-            }
 
-            $agentConfig = \app\common\model\aiPersona\AiPersonaAgentConfig::where([
-                'persona_id'  => $item->persona_id,
-                'user_id'     => $item->user_id,
-                'delete_time' => null
-            ])->findOrEmpty();
-            if ($agentConfig->isEmpty()) {
-                \think\facade\Log::channel('auto')->write('该设备没有绑定智能体' . $item->device_code, 'create');
-                Db::commit();
-                return $result;
-            }
-
-            $schedules = self::getAutoSchedule($item->persona, 2);
+            $schedules = self::getAutoSchedule($persona, 2);
             ///截流私信
             if (self::shouldCreateScene($taskScenes, DeviceEnum::AUTO_TASK_SCENE_COMMENT_MSG)) {
                 $result = SvDeviceTaskExistenceService::mergeSlotResult(
                     $result,
-                    self::createTouchSceneTask($schedules, $item, $agentConfig, DeviceEnum::AUTO_TASK_SCENE_COMMENT_MSG, '自由', 0)
+                    self::createTouchSceneTask($schedules, $item, $agentConfig, $persona, DeviceEnum::AUTO_TASK_SCENE_COMMENT_MSG, '自由', 0, $slotKeywords, $takenKeywords)
                 );
             }
             //截流留痕获客
-            $schedules = self::getAutoSchedule($item->persona, 3);
+            $schedules = self::getAutoSchedule($persona, 3);
             if (self::shouldCreateScene($taskScenes, DeviceEnum::AUTO_TASK_SCENE_MARK_CLUE)) {
                 $result = SvDeviceTaskExistenceService::mergeSlotResult(
                     $result,
-                    self::createTouchSceneTask($schedules, $item, $agentConfig, DeviceEnum::AUTO_TASK_SCENE_MARK_CLUE, '自由', 0)
+                    self::createTouchSceneTask($schedules, $item, $agentConfig, $persona, DeviceEnum::AUTO_TASK_SCENE_MARK_CLUE, '自由', 0, $slotKeywords, $takenKeywords)
                 );
             }
 
-            $schedules = self::getAutoSchedule($item->persona, 1);
+            $schedules = self::getAutoSchedule($persona, 1);
             if (self::shouldCreateScene($taskScenes, DeviceEnum::AUTO_TASK_SCENE_COMMENT_COMMENT)) {
                 $result = SvDeviceTaskExistenceService::mergeSlotResult(
                     $result,
-                    self::createTouchSceneTask($schedules, $item, $agentConfig, DeviceEnum::AUTO_TASK_SCENE_COMMENT_COMMENT, '自由', 0)
+                    self::createTouchSceneTask($schedules, $item, $agentConfig, $persona, DeviceEnum::AUTO_TASK_SCENE_COMMENT_COMMENT, '自由', 0, $slotKeywords, $takenKeywords)
                 );
             }
 
@@ -1110,6 +1142,10 @@ class ClueTouchLogic extends BasePersonaLogic
         } catch (\Throwable $th) {
             \think\facade\Log::channel('auto')->write('自动化截流任务生成' . $item->device_code . ' ' . $th->__toString(), 'create');
             Db::rollback();
+            $freshConfig = AiPersonaTrafficConfig::where('id', $item->id)->findOrEmpty();
+            if (!$freshConfig->isEmpty()) {
+                $item->acquire_keywords = $freshConfig->acquire_keywords;
+            }
             $item->status = DeviceEnum::AUTO_CONFIG_STATUS_FAILED;
             $item->remark = $th->getMessage();
             $item->update_time = time();
@@ -1123,9 +1159,12 @@ class ClueTouchLogic extends BasePersonaLogic
         \think\Collection $schedules,
         AiPersonaTrafficConfig $item,
         AiPersonaAgentConfig $agentConfig,
+        AiPersona $persona,
         int $scene,
         string $typeName,
-        int $industryType
+        int $industryType,
+        array &$slotKeywords,
+        array &$takenKeywords
     ): array {
         $result = SvDeviceTaskExistenceService::emptySlotResult();
         $date = date('Y-m-d', time());
@@ -1134,18 +1173,16 @@ class ClueTouchLogic extends BasePersonaLogic
             SvDeviceTaskExistenceService::bumpEmptySchedule($result, (string)$item->device_code, $taskLabel);
             return $result;
         }
-        $acquireKeywords = is_array($item->acquire_keywords) ? $item->acquire_keywords : [];
-        $acquireKeywords = self::rotateKeywords(
-            $acquireKeywords,
-            $item->user_id,
-            $item->device_code,
-            \app\common\model\sv\SvLeadScrapingRecord::class,
-            'industry_keyword',
-            $scene
-        );
         foreach ($schedules as $schedule) {
             $st = strtotime($date . ' ' . $schedule->start_time . ':00');
             $et = strtotime($date . ' ' . $schedule->end_time . ':00');
+            if ($et < time()) {
+                \think\facade\Log::channel('auto')->write(
+                    $item->device_code . $taskLabel . '作息[' . $schedule->start_time . '-' . $schedule->end_time . ']已过期，跳过且不分词',
+                    'create'
+                );
+                continue;
+            }
 
             $platforms = $schedule->platform;
             if (empty($platforms) || !is_array($platforms)) {
@@ -1179,8 +1216,8 @@ class ClueTouchLogic extends BasePersonaLogic
                 }
                 $time = date('H:i', $startTime) . '-' . date('H:i', $endTime);
                 if ($endTime < time()) {
-                    \think\facade\Log::channel('auto')->write($item->device_code . '该账号类型[' . $account->type . ']时间[' . $time . ']已过期', 'create');
-                    //continue;
+                    \think\facade\Log::channel('auto')->write($item->device_code . '该账号类型[' . $account->type . ']时间[' . $time . ']已过期，跳过且不分词', 'create');
+                    continue;
                 }
 
                 if (SvDeviceTaskExistenceService::shouldSkipExistingSlot(
@@ -1193,6 +1230,7 @@ class ClueTouchLogic extends BasePersonaLogic
                     $endTime,
                     $taskLabel
                 )) {
+                    self::rememberTouchSlotKeyword($slotKeywords, $takenKeywords, $item, $persona, $date, $execTime, false);
                     $result['skipped_existing']++;
                     continue;
                 }
@@ -1220,9 +1258,23 @@ class ClueTouchLogic extends BasePersonaLogic
                     $agentId = $agentResolved['agent_id'];
                 }
 
+                try {
+                    $keyword = self::rememberTouchSlotKeyword($slotKeywords, $takenKeywords, $item, $persona, $date, $execTime, true);
+                } catch (\Throwable $keywordEx) {
+                    \think\facade\Log::channel('auto')->write(
+                        $item->device_code . $taskLabel . '取视频搜索词失败: ' . $keywordEx->getMessage(),
+                        'create'
+                    );
+                    continue;
+                }
+                if ($keyword === '') {
+                    continue;
+                }
+                $slotKeywordsList = [$keyword];
+
                 //截流任务 —— intercept_max_number=0 表示"每个词不限"，send_num 不能被乘法乘成 0
                 $perWordCap = (int)($item->intercept_max_number ?? 10);
-                $sendNum = $perWordCap === 0 ? 1000 : count($acquireKeywords) * $perWordCap;
+                $sendNum = $perWordCap === 0 ? 1000 : $perWordCap;
 
                 $params = [
                     'user_id' => $item->user_id,
@@ -1233,8 +1285,8 @@ class ClueTouchLogic extends BasePersonaLogic
                         'account' => $account->account,
                         'type' => $account->type,
                     ]], JSON_UNESCAPED_UNICODE),
-                    'industry' => json_encode($acquireKeywords, JSON_UNESCAPED_UNICODE),
-                    'industry_num' => count($acquireKeywords),
+                    'industry' => json_encode($slotKeywordsList, JSON_UNESCAPED_UNICODE),
+                    'industry_num' => DyCommentLeadsLogic::resolveNoteViewCount(0, $sendNum),
                     'industry_type' => $industryType,
                     'content' => $scene === 2 ? json_encode($agentConfig->shutoff_msg_speech, JSON_UNESCAPED_UNICODE) : json_encode($agentConfig->shutoff_comment_speech, JSON_UNESCAPED_UNICODE),
                     'touch_type' => $touchType,
@@ -1306,6 +1358,258 @@ class ClueTouchLogic extends BasePersonaLogic
         }
 
         return $result;
+    }
+
+    /**
+     * 抖音评论区获客：共用截流视频搜索词/评论匹配词，不点赞不关注不评论不私信。
+     */
+    private static function createDyCommentLeadsCron(AiPersonaTrafficConfig $item, ?array $taskScenes = null): array
+    {
+        $result = SvDeviceTaskExistenceService::emptySlotResult();
+        $persona = $item->persona ?? null;
+        if (!$persona instanceof AiPersona) {
+            $persona = AiPersona::where('id', (int)$item->persona_id)->findOrEmpty();
+        }
+        if ($persona->isEmpty()) {
+            \think\facade\Log::channel('auto')->write($item->device_code . '抖音评论区获客无人设，跳过', 'create');
+            return $result;
+        }
+
+        $matchWords = InterceptKeywordService::normalizeKeywords($item->intercept_keywords ?? []);
+        if ($matchWords === []) {
+            \think\facade\Log::channel('auto')->write($item->device_code . '抖音评论区获客评论匹配词为空，跳过', 'create');
+            return $result;
+        }
+
+        $date = date('Y-m-d');
+        $slotKeywords = [];
+        $takenKeywords = InterceptKeywordService::collectAssignedKeywordsToday($item, $date);
+        try {
+            InterceptKeywordService::ensureAvailable($item, $persona, $takenKeywords);
+        } catch (\Throwable $refillEx) {
+            \think\facade\Log::channel('auto')->write(
+                $item->device_code . '抖音评论区获客取词失败: ' . $refillEx->getMessage(),
+                'create'
+            );
+            if (!InterceptKeywordService::hasUsableKeyword($item, $takenKeywords)) {
+                return $result;
+            }
+        }
+
+        $schedules = self::getAutoSchedule($persona, DeviceEnum::AUTO_TASK_SCENE_DY_COMMENT_LEADS);
+        $scene = DeviceEnum::AUTO_TASK_SCENE_DY_COMMENT_LEADS;
+        $taskLabel = DeviceEnum::getTaskSceneDesc($scene) . '任务';
+        if ($schedules->isEmpty()) {
+            SvDeviceTaskExistenceService::bumpEmptySchedule($result, (string)$item->device_code, $taskLabel);
+            return $result;
+        }
+
+        $perWordCap = (int)($item->intercept_max_number ?? 10);
+        $sendNum = $perWordCap === 0 ? 1000 : $perWordCap;
+
+        Db::startTrans();
+        try {
+            foreach ($schedules as $schedule) {
+                $st = strtotime($date . ' ' . $schedule->start_time . ':00');
+                $et = strtotime($date . ' ' . $schedule->end_time . ':00');
+                if ($et < time()) {
+                    continue;
+                }
+                $platforms = $schedule->platform;
+                if (empty($platforms) || !is_array($platforms)) {
+                    continue;
+                }
+                $interval = ($et - $st) / max(count($platforms), 1);
+                $sort = array_column($platforms, 'order');
+                array_multisort($sort, SORT_ASC, $platforms);
+                $execTime = $schedule->start_time . '-' . $schedule->end_time;
+
+                foreach ($platforms as $index => $platform) {
+                    if ((int)($platform['account_type'] ?? 0) !== DeviceEnum::ACCOUNT_TYPE_DY) {
+                        continue;
+                    }
+                    if (AutoTaskSceneConfigService::shouldSkipDailyCreate(
+                        $scene,
+                        DeviceEnum::ACCOUNT_TYPE_DY,
+                        (string)$item->device_code,
+                        $taskLabel
+                    )) {
+                        continue;
+                    }
+                    $startTime = $st + $index * $interval;
+                    $endTime = $startTime + $interval;
+                    $account = SvAccount::field('id,account,type,nickname,avatar')
+                        ->where('type', DeviceEnum::ACCOUNT_TYPE_DY)
+                        ->where('user_id', $item->user_id)
+                        ->where('device_code', $item->device_code)
+                        ->findOrEmpty();
+                    if ($account->isEmpty()) {
+                        SvDeviceTaskExistenceService::bumpMissingAccount(
+                            $result,
+                            (string)$item->device_code,
+                            DeviceEnum::ACCOUNT_TYPE_DY,
+                            $taskLabel
+                        );
+                        continue;
+                    }
+                    if ($endTime < time()) {
+                        continue;
+                    }
+                    if (SvDeviceTaskExistenceService::shouldSkipExistingSlot(
+                        (int)$item->user_id,
+                        (string)$item->device_code,
+                        (int)$item->persona_id,
+                        $scene,
+                        DeviceEnum::ACCOUNT_TYPE_DY,
+                        $startTime,
+                        $endTime,
+                        $taskLabel
+                    )) {
+                        self::rememberTouchSlotKeyword($slotKeywords, $takenKeywords, $item, $persona, $date, $execTime, false);
+                        $result['skipped_existing']++;
+                        continue;
+                    }
+
+                    try {
+                        $keyword = self::rememberTouchSlotKeyword($slotKeywords, $takenKeywords, $item, $persona, $date, $execTime, true);
+                    } catch (\Throwable $keywordEx) {
+                        \think\facade\Log::channel('auto')->write(
+                            $item->device_code . $taskLabel . '取视频搜索词失败: ' . $keywordEx->getMessage(),
+                            'create'
+                        );
+                        continue;
+                    }
+                    if ($keyword === '') {
+                        continue;
+                    }
+
+                    $taskName = '自动化抖音评论区获客任务' . date('YmdHis');
+                    $setting = SvLeadScrapingSetting::create([
+                        'user_id' => $item->user_id,
+                        'persona_id' => $item->persona_id,
+                        'task_type' => $scene,
+                        'name' => $taskName,
+                        'accounts' => json_encode([[
+                            'account' => $account->account,
+                            'type' => $account->type,
+                        ]], JSON_UNESCAPED_UNICODE),
+                        'industry' => json_encode([$keyword], JSON_UNESCAPED_UNICODE),
+                        'industry_num' => DyCommentLeadsLogic::resolveNoteViewCount(0, $sendNum),
+                        'industry_type' => 0,
+                        'content' => json_encode([], JSON_UNESCAPED_UNICODE),
+                        'filter' => json_encode($matchWords, JSON_UNESCAPED_UNICODE),
+                        'send_num' => $sendNum,
+                        'is_like' => 0,
+                        'is_follow' => 0,
+                        'gender' => '不限',
+                        'region' => '不限',
+                        'task_start_time' => $startTime,
+                        'task_end_time' => $endTime,
+                        'content_publish_day' => AiPersonaTrafficConfig::normalizeContentPublishDay($item->content_publish_day),
+                        'comment_publish_day' => $item->comment_publish_day,
+                        'task_frequency' => 30,
+                        'status' => 1,
+                        'create_time' => time(),
+                        'update_time' => time(),
+                        'ip_address' => [
+                            'contact_phone' => 1,
+                            'contact_wechat' => 1,
+                        ],
+                        'city' => [],
+                        'marker_method' => [],
+                    ]);
+                    $scrapingAccount = SvLeadScrapingSettingAccount::create([
+                        'user_id' => $item->user_id,
+                        'persona_id' => $item->persona_id,
+                        'task_type' => $scene,
+                        'scraping_id' => $setting->id,
+                        'name' => $taskName,
+                        'account' => $account->account,
+                        'account_type' => $account->type,
+                        'nickname' => $account->nickname,
+                        'avatar' => $account->avatar,
+                        'device_code' => $item->device_code,
+                        'status' => 0,
+                        'send_start_time' => $startTime,
+                        'send_end_time' => $endTime,
+                        'count' => 30,
+                        'published_count' => 0,
+                        'create_time' => time(),
+                        'update_time' => time(),
+                    ]);
+                    SvDeviceTask::create([
+                        'user_id' => $item->user_id,
+                        'device_code' => $item->device_code,
+                        'task_type' => DeviceEnum::TASK_TYPE_DY_COMMENT_LEADS,
+                        'account' => $account->account,
+                        'account_type' => DeviceEnum::ACCOUNT_TYPE_DY,
+                        'nickname' => $account->nickname,
+                        'avatar' => $account->avatar,
+                        'auto_type' => 1,
+                        'task_name' => $taskName,
+                        'task_scene' => $scene,
+                        'time_config' => json_encode([$execTime], JSON_UNESCAPED_UNICODE),
+                        'start_time' => $startTime,
+                        'end_time' => $endTime,
+                        'day' => $date,
+                        'persona_id' => $item->persona_id,
+                        'status' => 0,
+                        'sub_task_id' => $scrapingAccount->id,
+                        'source' => DeviceEnum::TASK_SOURCE_DY_COMMENT_LEADS,
+                        'create_time' => time(),
+                    ]);
+                    $result['created']++;
+                }
+            }
+            Db::commit();
+        } catch (\Throwable $th) {
+            Db::rollback();
+            \think\facade\Log::channel('auto')->write(
+                $item->device_code . '抖音评论区获客建任务失败: ' . $th->getMessage(),
+                'create'
+            );
+        }
+
+        return $result;
+    }
+
+    /**
+     * 同一设备同一作息时段只取 1 个视频搜索词；已有任务则复用，不重新抽。
+     *
+     * @param array<string, string> $slotKeywords
+     * @param array<int, string> $takenKeywords
+     */
+    private static function rememberTouchSlotKeyword(
+        array &$slotKeywords,
+        array &$takenKeywords,
+        AiPersonaTrafficConfig $item,
+        AiPersona $persona,
+        string $date,
+        string $execTime,
+        bool $allowTake = true
+    ): string {
+        $key = InterceptKeywordService::slotKey((string)$item->device_code, $date, $execTime);
+        if (isset($slotKeywords[$key]) && $slotKeywords[$key] !== '') {
+            return $slotKeywords[$key];
+        }
+
+        $existing = InterceptKeywordService::findExistingSlotKeyword($item, $date, $execTime);
+        if ($existing !== '') {
+            $slotKeywords[$key] = $existing;
+            if (!in_array($existing, $takenKeywords, true)) {
+                $takenKeywords[] = $existing;
+            }
+            return $existing;
+        }
+
+        if (!$allowTake) {
+            return '';
+        }
+
+        $keyword = InterceptKeywordService::takeKeyword($item, $persona, $takenKeywords);
+        $slotKeywords[$key] = $keyword;
+        $takenKeywords[] = $keyword;
+        return $keyword;
     }
 
     private static function shouldCreateScene(?array $taskScenes, int $scene): bool

@@ -307,24 +307,23 @@ class XhsImageNoteExtractService
      */
     private static function buildImageDownloadCandidates(array $item): array
     {
-        $candidates = [];
+        $raw = [];
         foreach (['original', 'url_size_large', 'url_8k', 'url', 'url_default', 'url_pre', 'origin_url'] as $key) {
             if (empty($item[$key]) || !is_scalar($item[$key])) {
                 continue;
             }
             $url = self::normalizeImageUrl((string)$item[$key]);
-            if ($url !== '' && !in_array($url, $candidates, true)) {
-                $candidates[] = $url;
+            if ($url !== '') {
+                $raw[] = $url;
             }
         }
-        return $candidates;
+
+        return XhsNoteImageUrlHelper::mergeDownloadCandidates($raw);
     }
 
     private static function normalizeImageUrl(string $url): string
     {
-        $url = trim(html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-        $url = rtrim($url, " \t\n\r\0\x0B,，.。;；!！?？)）]】}\"'");
-        return preg_match('/^https?:\/\//i', $url) ? $url : '';
+        return XhsNoteImageUrlHelper::normalizeImageUrl($url);
     }
 
     private static function downloadImageToLocal(string $url): string
